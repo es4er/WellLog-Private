@@ -68,12 +68,12 @@ spring:
   servlet:
     multipart:
       max-file-size: 10MB        # 单个文件最大10MB
-      max-request-size: 20MB     # 单次请求最大50MB
+      max-request-size: 20MB     # 单次请求最大20MB
   # 文件上传核心配置
 file:
   upload:
-    root-path: C:/upload/file/   # 企业级存储路径（非项目根目录，避免部署丢失）
-    temp-root-path: C:/upload/temp/
+    root-path: ${FILE_UPLOAD_ROOT_PATH:C:/upload/file/}   # 企业级存储路径（非项目根目录，避免部署丢失；容器内用环境变量覆盖）
+    temp-root-path: ${FILE_UPLOAD_TEMP_PATH:C:/upload/temp/}
     allow-types: jpg,png,jpeg,gif,pdf # 仅允许图片类型（头像）
     # 双层随机路径长度
     first-level-length: 2
@@ -105,4 +105,4 @@ server:
 # OpenCV + SSIM 轻量视觉对比服务（Python FastAPI）
 inspection:
   service:
-    base-url: http://localhost:8002
+    base-url: ${INSPECTION_SERVICE_BASE_URL:http://localhost:8002}

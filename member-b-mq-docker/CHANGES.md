@@ -37,8 +37,8 @@
 
 ## 5. Dockerfile / .dockerignore
 
-- `Dockerfile`：两阶段构建（`maven:3.9-eclipse-temurin-17` 编译 → `eclipse-temurin:17-jre` 运行），`EXPOSE 8088`，用环境变量注入连接信息，不把密钥打进镜像。
-- `.dockerignore`：排除 `target/`、`.git/`、`infra/`、前端/Python 服务等无关文件，减小构建上下文。
+- `Dockerfile`：单阶段构建（基于 `eclipse-temurin:17-jre`，本机 `mvn package` 后 COPY fat-jar），`EXPOSE 8088`，用环境变量注入连接信息，不把密钥打进镜像。
+- `.dockerignore`：排除 `.git/`、`infra/`、前端/Python 服务等无关文件；保留 `target/` 以 COPY 已打包的 fat-jar。
 
 ## 6. 为什么这样设计（要点）
 

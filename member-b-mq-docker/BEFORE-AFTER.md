@@ -137,4 +137,4 @@ public void handle(InboundCompletedMessage message) {
 
 ## 5. Dockerfile（BEFORE 仓库中不存在任何 Dockerfile）
 
-**AFTER**：根目录新增多阶段 `Dockerfile`，见 [Dockerfile](../Dockerfile)。
+**AFTER**：根目录新增单阶段 `Dockerfile`（本机打包后 COPY fat-jar），见 [Dockerfile](../Dockerfile)。
