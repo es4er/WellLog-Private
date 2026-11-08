@@ -1,0 +1,17 @@
+target
+.git
+.gitignore
+.idea
+.vscode
+*.iml
+.mvn
+mvnw
+mvnw.cmd
+.env
+.env.example
+infra
+frontend-ai-workbench
+light-inspection-service
+assets
+member-b-mq-docker
+scripts

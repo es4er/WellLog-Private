@@ -9,9 +9,11 @@ import com.upc.wms.entity.InInboundOrder;
 import com.upc.wms.mapper.InInboundLineMapper;
 import com.upc.wms.mapper.InInboundOrderMapper;
 import com.upc.wms.mapper.RecReceiptOrderMapper;
+import com.upc.wms.mq.InboundCompletedEvent;
 import com.upc.wms.service.InboundService;
 import com.upc.wms.service.InventoryService;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -46,6 +48,8 @@ public class InboundServiceImpl implements InboundService {
     private final RecReceiptOrderMapper recReceiptOrderMapper;
     /** 库存服务：实际执行库存增加 */
     private final InventoryService inventoryService;
+    /** 事件发布器：入库完成后发布领域事件，触发异步 MQ 通知 */
+    private final ApplicationEventPublisher applicationEventPublisher;
 
     /**
      * 创建入库单（DRAFT 草稿态）。
@@ -142,6 +146,8 @@ public class InboundServiceImpl implements InboundService {
         if (order.getReceiptId() != null) {
             recReceiptOrderMapper.updateStatus(order.getReceiptId(), "STORED"); // 收货→存入
         }
+        // 发布入库完成事件：由 @TransactionalEventListener(AFTER_COMMIT) 在事务提交后异步投递 RabbitMQ
+        applicationEventPublisher.publishEvent(new InboundCompletedEvent(this, order));
         return order;
     }
 }

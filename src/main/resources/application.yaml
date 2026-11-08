@@ -15,6 +15,13 @@ agent:
   manual-review-enabled: true
   auto-analysis-enabled: true
 
+# 入库通知异步线程池配置
+wms:
+  async:
+    core-pool-size: 4
+    max-pool-size: 8
+    queue-capacity: 200
+
 # 数据库的驱动
 spring:
   datasource:
@@ -44,6 +51,20 @@ spring:
           min-idle: 3
           # 最大等待时间（毫秒，-1表示无限制）
           max-wait: -1ms
+  rabbitmq:
+    # RabbitMQ 连接配置（与 infra/docker-compose.yml 对齐，可用环境变量覆盖）
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USER:welllog}
+    password: ${RABBITMQ_PASSWORD:}
+    virtual-host: ${RABBITMQ_VHOST:/}
+    listener:
+      simple:
+        # 自动确认：消费者成功处理后自动 ack；异常会触发重投
+        acknowledge-mode: auto
+        # 消费并发度
+        concurrency: 2
+        max-concurrency: 4
   servlet:
     multipart:
       max-file-size: 10MB        # 单个文件最大10MB
