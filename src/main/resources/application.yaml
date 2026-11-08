@@ -106,3 +106,18 @@ server:
 inspection:
   service:
     base-url: ${INSPECTION_SERVICE_BASE_URL:http://localhost:8002}
+
+# Java RMI 远程服务配置
+rmi:
+  client:
+    # RMI 客户端配置
+    host: 127.0.0.1
+    registry-port: 1099
+    service-name: InventoryRmiQuery
+  server:
+    # RMI 注册中心端口（默认 1099）
+    registry-port: 1099
+    # RMI 远程对象导出端口（默认 1100，与 Registry 端口不同）
+    service-port: 1100
+  service:
+    name: InventoryRmiQuery
