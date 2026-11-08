@@ -2,6 +2,8 @@ package com.upc.wms.common;
 
 import org.junit.jupiter.api.Test;
 
+import java.time.LocalDate;
+import java.time.format.DateTimeFormatter;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -22,12 +24,13 @@ class PlanNoFormatterTest {
 
     @Test
     void next_incrementsFromExistingShortNumbers() {
+        String today = LocalDate.now().format(DateTimeFormatter.BASIC_ISO_DATE);
         String next = PlanNoFormatter.next(List.of(
-                "PP202607080003",
-                "PP2026070800010",
-                "PP20260708192310250176"
+                "PP" + today + "0003",
+                "PP" + today + "00010",
+                "PP" + today + "192310250176"
         ));
         assertTrue(next.matches("^PP\\d{8}\\d{5}$"));
-        assertEquals("PP2026070800011", next);
+        assertEquals("PP" + today + "00011", next);
     }
 }
