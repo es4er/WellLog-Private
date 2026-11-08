@@ -64,7 +64,7 @@ WellLog 的运行时由 Workflow Graph、显式 AgentMessage、受权限与幂�
 
 ## Quick Start
 
-需要 JDK 17、Node.js 18、MySQL 8 与 Redis 7。先创建 `wms_db`，执行 `src/main/resources/sql/` 中的建表与示例数据脚本，并配置：
+需要 JDK 17、Node.js 18、MySQL 8 与 Redis 7。首次开发和团队联调请按 [共享开发环境](infra/README.md) 启动 MySQL、Redis 和 RabbitMQ，初始化 `wms_db` 并验证样例库存。使用已有 WMS 数据库时，在启动后端的环境中配置：
 
 ```bash
 DEEPSEEK_API_KEY=your-key
