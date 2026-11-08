@@ -10,7 +10,7 @@
 | RabbitMQ 消息队列 | `spring-boot-starter-amqp` 依赖、`config/RabbitMqConfig.java`（交换机/队列/绑定 + JSON 序列化） |
 | 异步消息处理 | `@TransactionalEventListener(AFTER_COMMIT)` 事务提交后异步投递，`@RabbitListener` 异步消费 |
 | 幂等消费 | `mq/InboundNotificationConsumer` 用 Redis `SETNX`（`setIfAbsent` + TTL）对 messageId 去重 |
-| 微服务设计与 Docker 容器化 | 根目录多阶段 `Dockerfile`，复用 `infra/docker-compose.yml` 的 MySQL/Redis/RabbitMQ |
+| 微服务设计与 Docker 容器化 | 根目录单阶段 `Dockerfile`（本机打包 + COPY fat-jar），复用 `infra/docker-compose.yml` 的 MySQL/Redis/RabbitMQ |
 
 ## 2. 架构
 
@@ -48,7 +48,7 @@ InboundNotificationConsumer.handle()        @RabbitListener
 ## 3. 目录结构（本次交付）
 
 ```
-Dockerfile                                     # 可运行的多阶段构建
+Dockerfile                                     # 可运行的单阶段构建（本机打包 + COPY fat-jar）
 .dockerignore                                  # 构建上下文排除项
 pom.xml                                        # + spring-boot-starter-amqp + finalName
 src/main/resources/application.yaml            # + spring.rabbitmq / wms.async 配置

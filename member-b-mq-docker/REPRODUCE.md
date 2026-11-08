@@ -44,19 +44,33 @@ docker build -t welllog-wms:async .
 docker run -d --name welllog-wms -p 8088:8088 `
   -e DB_PASSWORD=<密码> `
   -e RABBITMQ_HOST=host.docker.internal `
+  -e RABBITMQ_USER=welllog `
   -e RABBITMQ_PASSWORD=<密码> `
   -e SPRING_DATASOURCE_URL="jdbc:mysql://host.docker.internal:3306/wms_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true" `
+  -e SPRING_DATA_REDIS_HOST=host.docker.internal `
+  -e FILE_UPLOAD_ROOT_PATH=/app/upload `
+  -e FILE_UPLOAD_TEMP_PATH=/app/upload/temp `
+  -e INSPECTION_SERVICE_BASE_URL=http://host.docker.internal:8002 `
   welllog-wms:async
 
 docker logs -f welllog-wms   # 看到 Started WmsApplication 即启动成功
 ```
 
-## 步骤 3：触发入库确认（DEMO-IN-001）
+## 步骤 3：登录并触发入库确认（DEMO-IN-001）
 
 ```powershell
-curl.exe -X POST http://localhost:8088/inbound/confirm `
-  -H "Content-Type: application/json" `
-  -d '{"inboundId":9001,"operatedBy":9001,"lines":[{"inspectionLineId":9001,"itemId":9001,"batchId":9001,"locationId":9001,"inboundQty":5}]}'
+# 1) 登录拿 token（演示账号 welllog-demo / welllog-demo-only）
+$login = Invoke-RestMethod -Method Post -Uri "http://localhost:8088/user/login" `
+  -ContentType "application/json" `
+  -Body '{"userCode":"welllog-demo","password":"welllog-demo-only"}'
+$token = $login.data.token
+
+# 2) 触发入库确认
+$body = '{"inboundId":9001,"warehouseId":9001,"operatedBy":9001,"lines":[{"inspectionLineId":9001,"itemId":9001,"batchId":9001,"locationId":9001,"inboundQty":5}]}'
+Invoke-RestMethod -Method Post -Uri "http://localhost:8088/inbound/confirm" `
+  -ContentType "application/json" `
+  -Headers @{ Authorization = "Bearer $token" } `
+  -Body $body
 ```
 
 预期：返回 `code=200`，`data.inboundStatus=COMPLETED`。
@@ -76,10 +90,13 @@ curl.exe -X POST http://localhost:8088/inbound/confirm `
 再次提交同一请求：
 
 ```powershell
-curl.exe -X POST http://localhost:8088/inbound/confirm -H "Content-Type: application/json" -d '{"inboundId":9001,"operatedBy":9001,"lines":[...]}'
+Invoke-RestMethod -Method Post -Uri "http://localhost:8088/inbound/confirm" `
+  -ContentType "application/json" `
+  -Headers @{ Authorization = "Bearer $token" } `
+  -Body $body
 ```
 
-预期：返回错误 `入库单已完成，不能重复入库`，且**不会再投递新消息**（队列无新增）。
+预期：返回 `code=500`、`入库单已完成，不能重复入库`，且**不会再投递新消息**（队列无新增）。
 
 ### 5.2 消费端幂等（消息重复投递）
 
@@ -105,6 +122,9 @@ docker exec -it welllog-redis redis-cli KEYS "mq:inbound:consumed:*"
 ## 步骤 6：验证 Dockerfile 产物
 
 ```powershell
+# 先在本机打包（生成 target/app.jar）
+mvn clean package -DskipTests
+
 docker build -t welllog-wms:async .
-# 预期：两个阶段均成功，最终镜像仅含 JRE，约 300MB 级别
+# 预期：构建成功，最终镜像仅含 JRE，约 300MB 级别
 ```

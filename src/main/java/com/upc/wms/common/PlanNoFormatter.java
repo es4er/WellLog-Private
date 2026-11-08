@@ -37,12 +37,17 @@ public final class PlanNoFormatter {
         if (isShortFormat(planNo)) {
             Matcher matcher = SHORT_PATTERN.matcher(planNo);
             matcher.matches();
+            String datePart = matcher.group(1);
             int seq = Integer.parseInt(matcher.group(2));
-            return NoGenerator.formatDailySeq("PP", seq, SEQ_DIGITS);
+            return format("PP", datePart, seq);
         }
         String datePart = extractDatePart(planNo);
         int seq = planId != null && planId > 0 ? planId.intValue() : 1;
-        return NoGenerator.formatDailySeq("PP", seq, SEQ_DIGITS);
+        return format("PP", datePart, seq);
+    }
+
+    private static String format(String prefix, String datePart, int seq) {
+        return prefix + datePart + String.format("%0" + SEQ_DIGITS + "d", seq);
     }
 
     /** 生成下一个当日序号（仅统计短号，忽略历史长号）。 */
