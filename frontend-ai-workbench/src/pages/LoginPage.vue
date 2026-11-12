@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiPost, isFaceAuthEnabled } from '../api'
 import FaceCamera from '../components/FaceCamera.vue'
-import { demoAccounts } from '../data/accounts'
+import { demoAccounts, sharedDemoAccount } from '../data/accounts'
 import { useSession } from '../composables/useSession'
 import { usePmc } from '../composables/usePmc'
 
@@ -100,18 +100,27 @@ async function submitFaceLogin(capture) {
           <button class="login-submit" type="submit" :disabled="passwordPending">{{ passwordPending ? '登录中…' : '登录' }}</button>
 
           <div class="login-demo">
-            <span>演示账号（点击自动填充）</span>
-            <div class="demo-grid">
-              <button
-                v-for="account in demoAccounts"
-                :key="account[0]"
-                type="button"
-                @click="fillDemo(account[0], account[1])"
-              >
-                <strong>{{ account[2] }}</strong>
-                <small>{{ account[0] }} / {{ account[1] }}</small>
+            <span>共享开发环境演示账号（点击自动填充）</span>
+            <div class="demo-grid demo-grid--shared">
+              <button type="button" @click="fillDemo(sharedDemoAccount.username, sharedDemoAccount.password)">
+                <strong>{{ sharedDemoAccount.label }}</strong>
+                <small>{{ sharedDemoAccount.username }} / {{ sharedDemoAccount.password }}</small>
               </button>
             </div>
+            <details class="demo-role-presets">
+              <summary>其他岗位预设（需在数据库中配置）</summary>
+              <div class="demo-grid">
+                <button
+                  v-for="account in demoAccounts"
+                  :key="account[0]"
+                  type="button"
+                  @click="fillDemo(account[0], account[1])"
+                >
+                  <strong>{{ account[2] }}</strong>
+                  <small>{{ account[0] }} / {{ account[1] }}</small>
+                </button>
+              </div>
+            </details>
           </div>
         </form>
 
@@ -142,6 +151,20 @@ async function submitFaceLogin(capture) {
 </template>
 
 <style scoped>
+.demo-grid--shared {
+  grid-template-columns: 1fr;
+}
+
+.demo-role-presets {
+  margin-top: 14px;
+  color: #52635a;
+  font-size: 13px;
+}
+
+.demo-role-presets summary {
+  cursor: pointer;
+}
+
 .login-card--face {
   width: min(460px, 100%);
 }

@@ -189,6 +189,7 @@ export function useSession() {
   function fillDemo(username, password) {
     loginForm.username = username
     loginForm.password = password
+    loginError.value = ''
   }
 
   return {
