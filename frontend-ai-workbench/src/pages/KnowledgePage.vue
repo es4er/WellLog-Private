@@ -128,8 +128,15 @@ async function loadSettings() {
   settingsLoading.value = true
   settingsError.value = ''
   try {
-    settings.value = await knowledgeApi.settings(request.signal)
-    if (!request.signal.aborted) await refreshDocuments()
+    const nextSettings = await knowledgeApi.settings(request.signal)
+    if (request.signal.aborted) return
+    if (nextSettings.systemAccess === 'none') {
+      chatScope.value = 'personal'
+    } else if (!settings.value) {
+      chatScope.value = 'all'
+    }
+    settings.value = nextSettings
+    await refreshDocuments()
   } catch (error) {
     if (!request.signal.aborted) settingsError.value = error.message
   } finally {
@@ -467,6 +474,9 @@ onBeforeUnmount(() => {
                 v-if="part.citationId" type="button" class="inline-citation"
                 :aria-label="'查看引用 ' + part.citationId" @click="focusSources(message, part.citationId)"
               >{{ part.text }}</button><template v-else>{{ part.text }}</template></template></p>
+              <p v-if="message.status === 'insufficient_evidence' && chatScope === 'personal' && systemAccess !== 'none'">
+                当前只检索个人资料。查询系统资料时，请将检索范围切换为「系统资料」或「全部授权资料」。
+              </p>
               <button v-if="message.citations?.length" type="button" class="text-button citation-link" @click="focusSources(message)">
                 <Document aria-hidden="true" />查看 {{ message.citations.length }} 条引用
               </button>
