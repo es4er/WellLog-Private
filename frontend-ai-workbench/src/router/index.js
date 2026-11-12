@@ -17,6 +17,11 @@ const router = createRouter({
       redirect: '/workbench',
       children: [
         {
+          path: 'account/face',
+          name: 'account-face',
+          component: () => import('../pages/AccountFacePage.vue')
+        },
+        {
           path: 'workbench',
           name: 'workbench',
           component: () => import('../pages/WorkbenchPage.vue')

@@ -2,6 +2,7 @@ package com.upc.wms.service.impl;
 
 import cn.hutool.crypto.digest.DigestUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.upc.wms.common.BusinessException;
 import com.upc.wms.dto.LoginResponse;
 import com.upc.wms.entity.SysAuditLog;
@@ -17,11 +18,16 @@ import com.upc.wms.mapper.SysRoleMapper;
 import com.upc.wms.mapper.SysUserMapper;
 import com.upc.wms.mapper.SysUserRoleMapper;
 import com.upc.wms.service.UserService;
+import com.upc.wms.service.face.FaceAuthSettings;
+import com.upc.wms.service.face.FaceServiceClient;
 import com.upc.wms.util.JwtUtil;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
@@ -43,6 +49,7 @@ import java.util.stream.Collectors;
  */
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class UserServiceImpl implements UserService {
 
     /** 用户 Mapper */
@@ -59,6 +66,8 @@ public class UserServiceImpl implements UserService {
     private final SysAuditLogMapper sysAuditLogMapper;
     /** JWT 工具类：签发和验证 Token */
     private final JwtUtil jwtUtil;
+    private final FaceAuthSettings faceAuthSettings;
+    private final FaceServiceClient faceProfiles;
 
     /**
      * 用户登录认证核心流程。
@@ -86,14 +95,58 @@ public class UserServiceImpl implements UserService {
             throw new BusinessException("用户已被禁用");
         }
         // 第三步：SHA-256 哈希对比密码
-        if (!DigestUtil.sha256Hex(password).equals(user.getPasswordHash())) {
+        if (!passwordMatches(user, password)) {
             throw new BusinessException("密码错误");
         }
-        // 第四步：更新最后登录时间
+        return issueLogin(user, false);
+    }
+
+    @Override
+    public LoginResponse loginWithVerifiedFace(Long userId) {
+        SysUser user = sysUserMapper.selectById(userId);
+        if (!isActive(user)) {
+            throw new BusinessException(400, "人脸核验未通过，请重试或使用密码登录");
+        }
+        return issueLogin(user, true);
+    }
+
+    @Override
+    public void confirmPassword(Long userId, String password) {
+        SysUser user = sysUserMapper.selectById(userId);
+        if (!isActive(user) || !passwordMatches(user, password)) {
+            throw new BusinessException(400, "密码核验未通过");
+        }
+    }
+
+    private boolean isActive(SysUser user) {
+        return user != null && "ENABLED".equals(user.getUserStatus())
+                && !Integer.valueOf(1).equals(user.getDeletedFlag());
+    }
+
+    private boolean passwordMatches(SysUser user, String password) {
+        return password != null && user.getPasswordHash() != null && MessageDigest.isEqual(
+                DigestUtil.sha256Hex(password).getBytes(StandardCharsets.US_ASCII),
+                user.getPasswordHash().getBytes(StandardCharsets.US_ASCII));
+    }
+
+    private LoginResponse issueLogin(SysUser user, boolean faceSession) {
         user.setLastLoginAt(LocalDateTime.now());
-        sysUserMapper.updateById(user);
+        if (faceSession) {
+            int updated = sysUserMapper.update(null, new LambdaUpdateWrapper<SysUser>()
+                    .eq(SysUser::getUserId, user.getUserId())
+                    .eq(SysUser::getUserStatus, "ENABLED")
+                    .eq(SysUser::getDeletedFlag, 0)
+                    .set(SysUser::getLastLoginAt, user.getLastLoginAt()));
+            if (updated == 0) {
+                throw new BusinessException(400, "人脸核验未通过，请重试或使用密码登录");
+            }
+        } else {
+            sysUserMapper.updateById(user);
+        }
         // 第五步：签发 JWT Token（前端后续请求在 Header 中携带此 Token）
-        String token = jwtUtil.generateToken(user.getUserId(), user.getUserName());
+        String token = faceSession
+                ? jwtUtil.generateFaceToken(user.getUserId(), user.getUserName())
+                : jwtUtil.generateToken(user.getUserId(), user.getUserName());
         // 第六步：查出角色和权限
         List<SysRole> roles = listRolesByUserId(user.getUserId());  // 该用户拥有的角色
         List<SysPermission> permissions = listPermissionsByRoles(roles); // 通过角色间接获取权限
@@ -321,6 +374,7 @@ public class UserServiceImpl implements UserService {
         if (user == null) {
             throw new BusinessException("用户不存在");
         }
+        deleteFaceProfile(user);
         // 删除角色关联
         sysUserRoleMapper.delete(new LambdaQueryWrapper<SysUserRole>()
                 .eq(SysUserRole::getUserId, userId));
@@ -339,11 +393,28 @@ public class UserServiceImpl implements UserService {
             return;
         }
         for (Long userId : userIds) {
+            if (faceAuthSettings.enabled()) {
+                SysUser user = sysUserMapper.selectById(userId);
+                if (user != null) {
+                    deleteFaceProfile(user);
+                }
+            }
             // 删除角色关联
             sysUserRoleMapper.delete(new LambdaQueryWrapper<SysUserRole>()
                     .eq(SysUserRole::getUserId, userId));
             // 物理删除用户
             sysUserMapper.deleteById(userId);
+        }
+    }
+
+    private void deleteFaceProfile(SysUser user) {
+        if (!faceAuthSettings.enabled()) {
+            return;
+        }
+        try {
+            faceProfiles.delete(user);
+        } catch (BusinessException e) {
+            log.warn("删除账号时未能清理人脸模板，账号 ID {}，创建时间 {}", user.getUserId(), user.getCreatedAt());
         }
     }
 

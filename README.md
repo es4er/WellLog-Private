@@ -90,6 +90,33 @@ pip install -r requirements.txt
 uvicorn main:app --host 0.0.0.0 --port 8002
 ```
 
+
+## 阶段二人脸登录
+
+人脸登录默认关闭。演示启用后，登录页提供人脸与密码两种入口。用户可在工作台侧栏的账号卡片进入 **人脸设置**，使用现有密码确认身份后录入、重录或撤销人脸。管理员可在 **用户管理 → 人脸** 查看登记状态并清除模板。
+
+1. 按 [共享开发环境](infra/README.md) 启动基础服务并配置后端的数据库和 JWT 环境变量。
+2. 生成一个随机的服务间密钥。人脸服务与 Spring Boot 的两个终端使用同一个值。按 [人脸认证服务启动说明](face-auth-service/README.md#windows-启动) 下载权重并启动人脸服务，默认监听 `127.0.0.1:8091`。
+
+   ```powershell
+   $env:FACE_SERVICE_KEY = [guid]::NewGuid().ToString('N') + [guid]::NewGuid().ToString('N')
+   ```
+
+3. 在已配置相同 `FACE_SERVICE_KEY` 的 Spring Boot 终端中启用功能，再启动后端。需要使用其他服务端口时设置 `FACE_SERVICE_URL`。
+
+   ```powershell
+   $env:WMS_FACE_ENABLED = 'true'
+   .\mvnw.cmd spring-boot:run
+   ```
+
+4. 启动工作台并访问 `http://127.0.0.1:5173`。课堂演示可使用共享开发环境里的 `welllog-demo` 账号。在 **人脸设置** 中确认用途与密码，按照提示依次采集正脸和转头画面。退出后选择 **人脸登录**，输入同一账号并完成新挑战。最后可撤销人脸登记，再用密码登录验证退出与撤销流程。
+
+### 算法与数据
+
+- 采用 OpenCV Zoo 的 **YuNet 检测 + SFace 特征提取**。它可在 CPU 本地推理，适合演示部署。按输入账号做一对一向量比对。 [OpenCV 人脸检测与识别教程](https://docs.opencv.org/4.x/d0/dd4/tutorial_dnn_face.html)
+- 备选方案包括 **InsightFace** 和 **DeepFace**。InsightFace 提供 ArcFace 系列能力，项目预训练权重有使用限制。DeepFace 封装多个检测器和识别模型，具体权重按所选模型核对。 [InsightFace](https://github.com/deepinsight/insightface) · [DeepFace](https://github.com/serengil/deepface)
+- 帧仅在本机服务内存中处理。特征向量保存在独立的本地 Qdrant 数据目录中，每套 WMS 实例使用单独的目录。服务端通过 Redis 处理一次性挑战和会话退出。随机转头用于课堂演示中的姿态一致性检查，呈现攻击防护能力尚未独立评估。
+
 ## Reproducibility
 
 ```bash

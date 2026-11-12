@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { apiGet, apiPost, apiPut } from '../../api'
+import { apiDelete, apiGet, apiPost, apiPut, isFaceAuthEnabled } from '../../api'
 import { useSession } from '../../composables/useSession'
 import { downloadCsv } from '../../utils/tableExport'
 
@@ -16,6 +16,13 @@ const loading = ref(false)
 const error = ref('')
 const msg = ref('')
 const msgType = ref('')
+const faceEnabled = ref(false)
+const faceDialog = ref(null)
+const faceAccount = ref(null)
+const faceProfile = ref(null)
+const faceError = ref('')
+const faceDeleting = ref(false)
+let faceRequest = 0
 
 // 预置部门选项
 const PRESET_DEPTS = ['信息部', '计划部', '仓储部', '质量部', '生产部', '财务部', '人事部']
@@ -329,12 +336,54 @@ function statusText(status) {
   return status || '-'
 }
 
-onMounted(() => {
+async function openFaceManagement(user) {
+  faceAccount.value = user
+  faceProfile.value = null
+  faceError.value = ''
+  const request = ++faceRequest
+  faceDialog.value.showModal()
+  try {
+    const profile = await apiGet(`/user/face/admin/${encodeURIComponent(user.userId)}`)
+    if (faceRequest === request) faceProfile.value = profile
+  } catch (cause) {
+    if (faceRequest === request) faceError.value = cause?.message || '无法读取录入状态。'
+  }
+}
+
+function closeFaceManagement() {
+  if (!faceDeleting.value) faceDialog.value.close()
+}
+
+function clearFaceDialog() {
+  faceRequest += 1
+  faceAccount.value = null
+  faceProfile.value = null
+}
+
+async function revokeUserFace() {
+  if (faceDeleting.value || !faceProfile.value?.enrolled) return
+  if (!window.confirm(`确定为账号 ${faceAccount.value.userCode} 撤销人脸登录吗？`)) return
+  faceError.value = ''
+  faceDeleting.value = true
+  try {
+    await apiDelete(`/user/face/admin/${encodeURIComponent(faceAccount.value.userId)}`)
+    faceProfile.value = { enrolled: false, updatedAt: null }
+    msg.value = `已为账号 ${faceAccount.value.userCode} 撤销人脸登录`
+    msgType.value = 'ok'
+  } catch (cause) {
+    faceError.value = cause?.message || '撤销人脸登录失败。'
+  } finally {
+    faceDeleting.value = false
+  }
+}
+
+onMounted(async () => {
   if (!allowed.value) {
     router.replace('/module/' + encodeURIComponent('用户管理'))
     return
   }
   loadData()
+  faceEnabled.value = await isFaceAuthEnabled()
 })
 </script>
 
@@ -448,6 +497,9 @@ onMounted(() => {
                 <button type="button" class="admin-btn" :disabled="loading" @click="openEditUser(user)">
                   编辑
                 </button>
+                <button v-if="faceEnabled" type="button" class="admin-btn" :disabled="loading" @click="openFaceManagement(user)">
+                  人脸
+                </button>
                 <button
                   type="button"
                   class="admin-btn"
@@ -478,6 +530,44 @@ onMounted(() => {
       </div>
       <p v-if="!loading && !filtered.length" class="admin-empty">暂无匹配用户。</p>
     </div>
+
+    <dialog
+      v-if="faceEnabled"
+      ref="faceDialog"
+      class="admin-modal face-admin-dialog"
+      aria-labelledby="face-admin-title"
+      @close="clearFaceDialog"
+      @cancel.prevent="closeFaceManagement"
+    >
+      <header class="admin-modal-head">
+        <div>
+          <h3 id="face-admin-title">人脸登录管理</h3>
+          <small>{{ faceAccount?.userName }} · {{ faceAccount?.userCode }}</small>
+        </div>
+      </header>
+      <div class="admin-modal-body">
+        <p v-if="faceError" class="login-error" role="alert">{{ faceError }}</p>
+        <p v-else-if="!faceProfile" role="status">正在读取录入状态…</p>
+        <div v-if="faceProfile" class="face-admin-status">
+          <span :class="['admin-status', faceProfile.enrolled ? 'ok' : 'info']">
+            {{ faceProfile.enrolled ? '已录入' : '未录入' }}
+          </span>
+          <time v-if="faceProfile.updatedAt" :datetime="faceProfile.updatedAt">
+            最近录入 {{ new Date(faceProfile.updatedAt).toLocaleString('zh-CN', { hour12: false }) }}
+          </time>
+        </div>
+      </div>
+      <footer class="admin-modal-foot">
+        <button type="button" class="admin-btn" :disabled="faceDeleting" @click="closeFaceManagement">关闭</button>
+        <button
+          v-if="faceProfile?.enrolled"
+          type="button"
+          class="admin-btn danger"
+          :disabled="faceDeleting"
+          @click="revokeUserFace"
+        >{{ faceDeleting ? '撤销中…' : '撤销人脸登录' }}</button>
+      </footer>
+    </dialog>
 
     <div v-if="editOpen" class="admin-modal-overlay" @click.self="closeEditUser">
       <div class="admin-modal" role="dialog" aria-labelledby="edit-user-title">
@@ -536,3 +626,23 @@ onMounted(() => {
     </div>
   </section>
 </template>
+
+<style scoped>
+.face-admin-dialog {
+  width: min(440px, calc(100% - 32px));
+  margin: auto;
+}
+
+.face-admin-dialog::backdrop {
+  background: rgb(16 32 24 / 46%);
+}
+
+.face-admin-status {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 9px;
+  color: #4f6257;
+  font-size: 13px;
+}
+</style>

@@ -69,6 +69,8 @@ const prompt = ref(roles.find((role) => role.id === activeRoleId.value)?.default
 const activeStageIndex = ref(null)
 const loginForm = reactive({ username: '', password: '' })
 const loginError = ref('')
+const logoutError = ref('')
+const logoutPending = ref(false)
 
 if (savedSession.token) {
   setAuthToken(savedSession.token)
@@ -101,35 +103,7 @@ export function useSession() {
         password: loginForm.password
       })
 
-      clearAssistantState()
-      setAuthToken(data.token)
-
-      const nextRoleId = normalizeRoleId(resolveRoleId(data))
-      activeRoleId.value = nextRoleId
-      userId.value = data.user?.userId ?? 1
-      currentUser.value = data.user ?? null
-      roleCodes.value = data.roleCodes ?? []
-      permissionCodes.value = data.permissionCodes ?? []
-
-      if (nextRoleId === 'worker') {
-        useWorker().setWorkerId(userId.value)
-      }
-
-      authed.value = true
-      activeStageIndex.value = null
-      loginError.value = ''
-      prompt.value = activeRole.value.defaultPrompt
-
-      saveSession({
-        token: data.token,
-        roleId: nextRoleId,
-        userId: userId.value,
-        user: currentUser.value,
-        roleCodes: roleCodes.value,
-        permissionCodes: permissionCodes.value
-      })
-
-      return nextRoleId
+      return completeLogin(data)
     } catch (error) {
       clearAuthToken()
       clearSession()
@@ -139,7 +113,56 @@ export function useSession() {
     }
   }
 
-  function logout() {
+  function completeLogin(data) {
+    clearAssistantState()
+    setAuthToken(data.token)
+
+    const nextRoleId = normalizeRoleId(resolveRoleId(data))
+    activeRoleId.value = nextRoleId
+    userId.value = data.user?.userId ?? 1
+    currentUser.value = data.user ?? null
+    roleCodes.value = data.roleCodes ?? []
+    permissionCodes.value = data.permissionCodes ?? []
+
+    if (nextRoleId === 'worker') {
+      useWorker().setWorkerId(userId.value)
+    }
+
+    authed.value = true
+    activeStageIndex.value = null
+    loginError.value = ''
+    logoutError.value = ''
+    loginForm.password = ''
+    prompt.value = activeRole.value.defaultPrompt
+
+    saveSession({
+      token: data.token,
+      roleId: nextRoleId,
+      userId: userId.value,
+      user: currentUser.value,
+      roleCodes: roleCodes.value,
+      permissionCodes: permissionCodes.value
+    })
+    return nextRoleId
+  }
+
+  async function loginWithFace(userCode, capture) {
+    const data = await apiPost('/user/face/login', { userCode, ...capture })
+    return completeLogin(data)
+  }
+
+  async function logout() {
+    if (logoutPending.value) return
+    logoutPending.value = true
+    logoutError.value = ''
+    try {
+      await apiPost('/user/logout')
+    } catch (error) {
+      logoutError.value = error?.message || '退出失败，请重试'
+      return
+    } finally {
+      logoutPending.value = false
+    }
     clearAssistantState()
     clearAuthToken()
     clearSession()
@@ -182,8 +205,11 @@ export function useSession() {
     loginForm,
     loginError,
     login,
+    loginWithFace,
     fillDemo,
     logout,
+    logoutPending,
+    logoutError,
     useExample,
     goWorkbench
   }

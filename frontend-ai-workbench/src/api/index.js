@@ -91,6 +91,23 @@ export async function apiPut(path, body) {
   return parseResponse(response)
 }
 
+export async function apiDelete(path, body) {
+  const response = await fetch(`${API_BASE}${path}`, {
+    method: 'DELETE',
+    headers: buildHeaders(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    body: body === undefined ? undefined : JSON.stringify(body)
+  })
+  return parseResponse(response)
+}
+
+export async function isFaceAuthEnabled() {
+  try {
+    return (await apiGet('/user/face/config'))?.enabled === true
+  } catch {
+    return false
+  }
+}
+
 /** 将后端返回的 /temp、/upload 等资源路径转为可访问的完整 URL */
 export function resolveApiAssetUrl(path) {
   if (!path) return ''

@@ -1,6 +1,7 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { isFaceAuthEnabled } from '../api'
 import { useSession } from '../composables/useSession'
 import { useDisplayName } from '../composables/useRoleAccess'
 import { useWorkspaceTabs } from '../composables/useWorkspaceTabs'
@@ -16,7 +17,9 @@ import { roles } from '../data/roles'
 
 const route = useRoute()
 const router = useRouter()
-const { activeRole, logout } = useSession()
+const { activeRole, logout, logoutPending, logoutError } = useSession()
+const faceEnabled = ref(false)
+onMounted(async () => { faceEnabled.value = await isFaceAuthEnabled() })
 const { displayName, displayInitial } = useDisplayName()
 const { showTabs, openTabs, activePath, activateTab, closeTab } = useWorkspaceTabs(activeRole)
 
@@ -458,15 +461,18 @@ watch(
         <div v-show="!sidebarCollapsed || !useStyledSidebar">
           <strong>{{ displayName }}</strong>
           <small>{{ activeRole.label }}</small>
+          <RouterLink v-if="faceEnabled" class="account-face-link" :to="{ name: 'account-face' }">人脸设置</RouterLink>
         </div>
         <button
           v-show="!sidebarCollapsed || !useStyledSidebar"
           class="logout-button"
           type="button"
           title="退出登录"
+          :disabled="logoutPending"
           @click="logout"
-        >退出</button>
+        >{{ logoutPending ? '退出中' : '退出' }}</button>
       </div>
+      <p v-if="logoutError" class="account-logout-error" role="alert">退出未完成：{{ logoutError }}</p>
     </aside>
 
     <main
@@ -515,6 +521,21 @@ watch(
 </template>
 
 <style scoped>
+.account-face-link {
+  display: inline-block;
+  margin-top: 5px;
+  color: #365c48;
+  font-size: 13px;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.account-logout-error {
+  margin: 14px 0 0;
+  color: #a5372c;
+  font-size: 12px;
+}
+
 /* 收货上架页只铺满侧边栏右侧的主内容区，不使用 100vw。 */
 .home-main-receiving {
   flex: 1 1 auto;
