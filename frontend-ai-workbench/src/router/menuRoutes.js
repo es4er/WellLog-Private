@@ -3,6 +3,7 @@ import { roles } from '../data/roles'
 export const MENU_ROUTES = {
   工作台: '/workbench',
   人脸设置: '/account/face',
+  资料库: '/knowledge',
   智能体工会: '/agent-union',
   订单计划: '/plan-center',
   出库协同: '/outbound',

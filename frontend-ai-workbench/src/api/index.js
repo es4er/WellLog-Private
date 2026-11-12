@@ -17,7 +17,7 @@ export function clearAuthToken() {
   localStorage.removeItem(TOKEN_KEY)
 }
 
-function forceReLogin() {
+export function forceReLogin() {
   clearAuthToken()
   localStorage.removeItem(SESSION_KEY)
   if (!window.location.pathname.includes('/login')) {
@@ -25,7 +25,7 @@ function forceReLogin() {
   }
 }
 
-function buildHeaders(headers = {}) {
+export function buildHeaders(headers = {}) {
   const token = getAuthToken()
   return {
     ...headers,

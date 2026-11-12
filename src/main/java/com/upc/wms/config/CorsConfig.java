@@ -19,6 +19,7 @@ public class CorsConfig {
         config.addAllowedHeader("*");
         config.addAllowedMethod("*");
         config.addExposedHeader("Authorization");
+        config.addExposedHeader("Content-Disposition");
         config.setMaxAge(3600L);
         return config;
     }

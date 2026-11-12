@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { Collection } from '@element-plus/icons-vue'
 import { isFaceAuthEnabled } from '../api'
 import { useSession } from '../composables/useSession'
 import { useDisplayName } from '../composables/useRoleAccess'
@@ -225,6 +226,11 @@ watch(
         <span class="brand-mark">W</span>
         <strong v-show="!sidebarCollapsed || !useStyledSidebar">WellLog WMS</strong>
       </div>
+
+      <RouterLink class="knowledge-shortcut" :to="{ name: 'knowledge' }" aria-label="资料库" title="资料库">
+        <Collection aria-hidden="true" />
+        <span v-show="!sidebarCollapsed || !useStyledSidebar">资料库</span>
+      </RouterLink>
 
       <!-- 质检 / PMC / 仓管 / 库存 / 生产工人：分组手风琴侧栏 -->
       <nav v-if="activeNavConfig" class="home-nav quality-nav role-nav-accordion">
@@ -521,6 +527,36 @@ watch(
 </template>
 
 <style scoped>
+.knowledge-shortcut {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 42px;
+  padding: 0 14px;
+  border: 1px solid #d7e6dc;
+  border-radius: 10px;
+  background: #f0f7f2;
+  color: #305742;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.knowledge-shortcut:hover,
+.knowledge-shortcut.router-link-active {
+  background: #deebe2;
+}
+
+.knowledge-shortcut svg {
+  flex: 0 0 17px;
+  width: 17px;
+  height: 17px;
+}
+
+.sidebar-collapsed .knowledge-shortcut {
+  justify-content: center;
+  padding: 0;
+}
+
 .account-face-link {
   display: inline-block;
   margin-top: 5px;
