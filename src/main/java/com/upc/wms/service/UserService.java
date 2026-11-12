@@ -16,6 +16,12 @@ public interface UserService {
 
     LoginResponse login(String userCode, String password);
 
+    /** Called after the face service verifies the user against their own template. */
+    LoginResponse loginWithVerifiedFace(Long userId);
+
+    /** Confirm the signed-in user's password before changing biometric registration. */
+    void confirmPassword(Long userId, String password);
+
     List<SysUser> listUsers();
 
     /** 按角色编码查询启用中的用户（如 WORKER） */

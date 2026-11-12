@@ -9,6 +9,7 @@ import javax.crypto.SecretKey;
 import java.util.Date;
 import java.util.HashMap;
 import java.util.Map;
+import java.util.UUID;
 
 /**
  * JWT工具类：生成token、解析token、验证token有效性
@@ -17,14 +18,7 @@ import java.util.Map;
 @Component
 public class JwtUtil {
 
-    public static void main(String[] args) {
-        JwtUtil jwtUtil = new JwtUtil();
-//        String token = generateToken(1L, "admin");
-//        System.out.println(token);
-        boolean b = jwtUtil.validateToken("eyJhbGciOiJIUzM4NCJ9.eyJ1c2VySWQiOjEsInVzZXJuYW1lIjoiYWRtaW4iLCJqdGkiOiIxIiwiaWF0IjoxNzczMDE1ODc3LCJleHAiOjE3NzMwMjMwNzd9.JqpzQL1RvI1DurXJywefMdpVKuEgQJONo4f3vK30QwQqa1h9dOAZTRshxhcSDWYL");
-        System.out.println(b);
 
-    }
 
     /**
      * 生成JWT token
@@ -33,6 +27,18 @@ public class JwtUtil {
      * @return JWT token字符串
      */
     public String generateToken(Long userId, String username) {
+        return generateToken(userId, username, "PASSWORD");
+    }
+
+    public String generateFaceToken(Long userId, String username) {
+        return generateToken(userId, username, "FACE");
+    }
+
+    public static boolean isFaceSession(Claims claims) {
+        return "FACE".equals(claims.get("authMethod"));
+    }
+
+    private String generateToken(Long userId, String username, String authMethod) {
         // 1. 创建签名密钥（使用HS256算法，密钥长度需≥32位）
         SecretKey secretKey = Keys.hmacShaKeyFor(JwtConstants.JWT_SECRET.getBytes());
 
@@ -40,13 +46,14 @@ public class JwtUtil {
         Map<String, Object> claims = new HashMap<>();
         claims.put("userId", userId); // 存入用户ID
         claims.put("username", username); // 存入用户名
+        claims.put("authMethod", authMethod);
 
         // 3. 生成token
         return Jwts.builder()
                 // 设置自定义声明
                 .setClaims(claims)
                 // 设置JWT ID（可选，唯一标识token）
-                .setId(String.valueOf(userId))
+                .setId(UUID.randomUUID().toString())
                 // 设置签发时间
                 .setIssuedAt(new Date())
                 // 设置过期时间（当前时间 + 过期秒数）
@@ -88,7 +95,7 @@ public class JwtUtil {
             return !claims.getExpiration().before(new Date());
         } catch (Exception e) {
             // 捕获所有解析异常，返回false
-            System.out.println("JWT token验证失败：" + e.getMessage());
+
             return false;
         }
     }

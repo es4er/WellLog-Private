@@ -1,0 +1,52 @@
+import os
+import unittest
+from unittest.mock import patch
+
+from fastapi.testclient import TestClient
+
+import main
+
+
+TEST_KEY = "test-only-service-key-for-unit-tests"
+PROFILE_PATH = "/internal/face/profiles/123"
+
+
+class FaceApiTests(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(patch.dict(os.environ, {"FACE_SERVICE_KEY": TEST_KEY}))
+        self.engine = self.enterContext(patch("main.FaceEngine")).return_value
+        self.client = self.enterContext(TestClient(main.app, raise_server_exceptions=False))
+        self.headers = {"X-Face-Service-Key": TEST_KEY}
+
+    def test_rejects_unauthorized_capture_before_parsing(self):
+        response = self.client.put(PROFILE_PATH, content=b"invalid JSON")
+        self.assertEqual(response.status_code, 403)
+        self.engine.enroll.assert_not_called()
+
+    def test_invalid_capture_does_not_expose_request_body(self):
+        frames = ["private-input"]
+        response = self.client.put(PROFILE_PATH, headers=self.headers, json={"frames": frames, "direction": "LEFT"})
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"detail": "FACE_INVALID_CAPTURE"})
+        self.engine.enroll.assert_not_called()
+
+    def test_forwards_verified_shape_and_selected_account(self):
+        self.engine.verify.return_value = False
+        frames = ["Zm9v", "YmFy"]
+        response = self.client.post(
+            PROFILE_PATH + "/verify",
+            headers=self.headers,
+            json={"frames": frames, "direction": "RIGHT"},
+        )
+        self.assertEqual(response.json(), {"matched": False})
+        self.engine.verify.assert_called_once_with(123, tuple(frames), "RIGHT")
+
+    def test_oversized_body_is_rejected(self):
+        response = self.client.put(
+            PROFILE_PATH,
+            headers={**self.headers, "Content-Type": "application/json"},
+            content=b"x" * (main.MAX_CAPTURE_BODY + 1),
+        )
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.json(), {"detail": "FACE_INVALID_CAPTURE"})
+        self.engine.enroll.assert_not_called()
