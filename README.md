@@ -117,6 +117,10 @@ uvicorn main:app --host 0.0.0.0 --port 8002
 - 备选方案包括 **InsightFace** 和 **DeepFace**。InsightFace 提供 ArcFace 系列能力，项目预训练权重有使用限制。DeepFace 封装多个检测器和识别模型，具体权重按所选模型核对。 [InsightFace](https://github.com/deepinsight/insightface) · [DeepFace](https://github.com/serengil/deepface)
 - 帧仅在本机服务内存中处理。特征向量保存在独立的本地 Qdrant 数据目录中，每套 WMS 实例使用单独的目录。服务端通过 Redis 处理一次性挑战和会话退出。随机转头用于课堂演示中的姿态一致性检查，呈现攻击防护能力尚未独立评估。
 
+## 阶段二私有资料问答
+
+在工作台侧栏打开「资料库」，上传个人或已授权的系统资料，索引完成后按范围提问并查看原文引用。按 [资料服务运行说明](knowledge-service/README.md) 启动本地模型和资料服务。使用 Dify 演示时可直接导入 [WellLog 工作流](dify/welllog-private-knowledge.yml)。
+
 ## Reproducibility
 
 ```bash

@@ -22,6 +22,11 @@ const router = createRouter({
           component: () => import('../pages/AccountFacePage.vue')
         },
         {
+          path: 'knowledge',
+          name: 'knowledge',
+          component: () => import('../pages/KnowledgePage.vue')
+        },
+        {
           path: 'workbench',
           name: 'workbench',
           component: () => import('../pages/WorkbenchPage.vue')
