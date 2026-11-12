@@ -1,6 +1,7 @@
 <script setup>
 import { computed, onMounted, ref } from 'vue'
 import { ArrowLeft, Lock } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { apiDelete, apiGet, apiPost, apiPut, isFaceAuthEnabled } from '../api'
 import FaceCamera from '../components/FaceCamera.vue'
 
@@ -54,7 +55,11 @@ async function saveEnrollment(capture) {
   const wasEnrolled = profile.value.enrolled
   profile.value = await apiPut('/user/face/profile', { ...capture, consent: consent.value })
   consent.value = false
-  message.value = wasEnrolled ? '人脸已重录，下次登录将使用新模板。' : '人脸已录入，现在可在登录页使用人脸登录。'
+  ElMessage.success({
+    message: wasEnrolled ? '人脸重录成功，下次登录将使用新模板。' : '人脸录入成功，退出后可使用人脸登录。',
+    duration: 5000,
+    showClose: true
+  })
 }
 
 async function revokeEnrollment() {
@@ -104,9 +109,9 @@ onMounted(loadProfile)
         <div class="profile-status">
           <Lock aria-hidden="true" />
           <div>
-            <h2>登录凭证</h2>
+            <h2>人脸管理</h2>
             <p v-if="updatedLabel">
-              最近录入 <time :datetime="profile.updatedAt">{{ updatedLabel }}</time>
+              最近更新 <time :datetime="profile.updatedAt">{{ updatedLabel }}</time>
             </p>
           </div>
           <span class="status-label" :class="{ 'status-label--active': profile.enrolled }">
