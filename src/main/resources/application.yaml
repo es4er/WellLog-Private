@@ -21,6 +21,24 @@ wms:
     core-pool-size: 4
     max-pool-size: 8
     queue-capacity: 200
+  webservice:
+    # Web Services（SOAP）客户端默认地址
+    client:
+      default-uri: http://localhost:8088/inventory/ws
+      auth:
+        # 是否启用 SOAP 客户端 JWT 认证；默认关闭，保持原有客户端行为
+        enabled: false
+        # 登录接口路径（与现有 /user/login 对齐）
+        login-path: /user/login
+        # 允许登录的主机列表（逗号分隔；仅本机允许 HTTP，其他主机必须 HTTPS）
+        allowed-hosts: localhost,127.0.0.1,::1
+        # Token 过期前主动刷新秒数
+        refresh-ahead-seconds: 60
+        # 登录请求连接超时（毫秒）
+        connect-timeout-ms: 2000
+        # 登录请求读取超时（毫秒）
+        read-timeout-ms: 5000
+        # 账号密码仅通过环境变量 WS_AUTH_USERNAME / WS_AUTH_PASSWORD 提供，禁止写入本文件
 
 # 数据库的驱动
 spring:
@@ -69,6 +87,9 @@ spring:
     multipart:
       max-file-size: 10MB        # 单个文件最大10MB
       max-request-size: 20MB     # 单次请求最大20MB
+  # Web Services（SOAP）服务路径
+  webservices:
+    path: /inventory/ws
   # 文件上传核心配置
 file:
   upload:

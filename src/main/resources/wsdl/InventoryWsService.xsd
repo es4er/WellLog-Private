@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema"
+           xmlns:tns="http://ws.remote.wms.upc.com/"
+           elementFormDefault="qualified"
+           targetNamespace="http://ws.remote.wms.upc.com/">
+
+    <!-- 请求：查询库存明细（无参数，空请求体） -->
+    <xs:element name="queryInventoryWithDetailRequest" type="tns:QueryInventoryWithDetailRequest" />
+
+    <!-- 响应：库存明细列表，可重复的 inventoryDetail 元素 -->
+    <xs:element name="queryInventoryWithDetailResponse">
+        <xs:complexType>
+            <xs:sequence>
+                <xs:element name="inventoryDetail" type="tns:WsInventoryDetailDTO" minOccurs="0" maxOccurs="unbounded" />
+            </xs:sequence>
+        </xs:complexType>
+    </xs:element>
+
+    <xs:complexType name="QueryInventoryWithDetailRequest" />
+
+    <xs:complexType name="WsInventoryDetailDTO">
+        <xs:sequence>
+            <xs:element name="inventoryId" type="xs:long" />
+            <xs:element name="warehouseId" type="xs:long" />
+            <xs:element name="locationId" type="xs:long" />
+            <xs:element name="itemId" type="xs:long" />
+            <xs:element name="batchId" type="xs:long" />
+            <xs:element name="itemCode" type="xs:string" />
+            <xs:element name="itemName" type="xs:string" />
+            <xs:element name="batchNo" type="xs:string" />
+            <xs:element name="locationCode" type="xs:string" />
+            <xs:element name="onhandQty" type="xs:decimal" />
+            <xs:element name="availableQty" type="xs:decimal" />
+            <xs:element name="reservedQty" type="xs:decimal" />
+            <xs:element name="frozenQty" type="xs:decimal" />
+            <xs:element name="inventoryStatus" type="xs:string" />
+            <xs:element name="lastTxnAt" type="xs:dateTime" />
+        </xs:sequence>
+    </xs:complexType>
+
+</xs:schema>
