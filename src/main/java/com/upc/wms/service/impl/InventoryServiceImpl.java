@@ -20,6 +20,7 @@ import com.upc.wms.mapper.InvSafetyStockRuleMapper;
 import com.upc.wms.mapper.InvTransactionMapper;
 import com.upc.wms.mapper.MdBatchMapper;
 import com.upc.wms.mapper.MdItemMapper;
+import com.upc.wms.perf.InventoryDetailCache;
 import com.upc.wms.service.InventoryService;
 import com.upc.wms.vo.InvFreezeRecordVO;
 import com.upc.wms.vo.InvInventoryDetailVO;
@@ -43,6 +44,7 @@ public class InventoryServiceImpl implements InventoryService {
     private final InvAlertRecordMapper invAlertRecordMapper;
     private final MdItemMapper mdItemMapper;
     private final MdBatchMapper mdBatchMapper;
+    private final InventoryDetailCache inventoryDetailCache;
 
     @Override
     public List<InvInventory> queryInventory() {
@@ -51,8 +53,15 @@ public class InventoryServiceImpl implements InventoryService {
 
     @Override
     public List<InvInventoryDetailVO> queryInventoryWithDetail() {
-        return invInventoryMapper.selectListWithDetail();
+        List<InvInventoryDetailVO> cached = inventoryDetailCache.get();
+        if (cached != null) {
+            return cached;
+        }
+        List<InvInventoryDetailVO> list = invInventoryMapper.selectListWithDetail();
+        inventoryDetailCache.put(list);
+        return list;
     }
+
 
     @Override
     public InvInventory getInventoryDetail(Long inventoryId) {
@@ -110,6 +119,7 @@ public class InventoryServiceImpl implements InventoryService {
         }
         writeTransaction(inv.getInventoryId(), warehouseId, locationId, itemId, batchId,
                 "INBOUND", docType, docId, before, qty, before.add(qty), operatedBy);
+                inventoryDetailCache.evict();
         return inv;
     }
 
@@ -127,6 +137,7 @@ public class InventoryServiceImpl implements InventoryService {
         BigDecimal before = inv.getOnhandQty();
         writeTransaction(inventoryId, inv.getWarehouseId(), inv.getLocationId(), inv.getItemId(), inv.getBatchId(),
                 "OUTBOUND", docType, docId, before, qty.negate(), before.subtract(qty), operatedBy);
+                inventoryDetailCache.evict();
     }
 
     @Override
@@ -150,6 +161,7 @@ public class InventoryServiceImpl implements InventoryService {
         invFreezeRecordMapper.insert(record);
         writeTransaction(inventoryId, inv.getWarehouseId(), inv.getLocationId(), inv.getItemId(), inv.getBatchId(),
                 "FREEZE", "FREEZE", record.getFreezeId(), inv.getOnhandQty(), BigDecimal.ZERO, inv.getOnhandQty(), operatedBy);
+                inventoryDetailCache.evict();
         return record;
     }
 
@@ -174,6 +186,7 @@ public class InventoryServiceImpl implements InventoryService {
         invFreezeRecordMapper.insert(record);
         writeTransaction(inventoryId, inv.getWarehouseId(), inv.getLocationId(), inv.getItemId(), inv.getBatchId(),
                 "UNFREEZE", "UNFREEZE", record.getFreezeId(), inv.getOnhandQty(), BigDecimal.ZERO, inv.getOnhandQty(), operatedBy);
+                inventoryDetailCache.evict();
         return record;
     }
 
@@ -192,6 +205,7 @@ public class InventoryServiceImpl implements InventoryService {
         invInventoryMapper.updateById(inv);
         writeTransaction(inventoryId, inv.getWarehouseId(), inv.getLocationId(), inv.getItemId(), inv.getBatchId(),
                 "ADJUST", docType, docId, before, delta, afterQty, operatedBy);
+                inventoryDetailCache.evict();
         return delta;
     }
 

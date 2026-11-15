@@ -124,4 +124,4 @@ COMMIT;
 -- -----------------------------------------------------------------------------
 SELECT COUNT(*) AS inventory_total FROM inv_inventory;
 SELECT COUNT(*) AS perf_inventory  FROM inv_inventory WHERE inventory_id >= 10001;
--- （注：内容由AI生成）
+
