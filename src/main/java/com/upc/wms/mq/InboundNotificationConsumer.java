@@ -41,7 +41,20 @@ public class InboundNotificationConsumer {
                     message.getMessageId(), message.getInboundNo());
             return;
         }
-        // 业务处理：向 ERP/MES 或相关系统推送入库完成通知（此处以日志模拟）
+        try {
+            process(message);
+        } catch (RuntimeException ex) {
+            // 业务处理失败时删除去重标记，允许消息重投后重试，避免被误判为重复导致消息丢失
+            stringRedisTemplate.delete(dedupKey);
+            throw ex;
+        }
+    }
+
+    /**
+     * 业务处理：向 ERP/MES 或相关系统推送入库完成通知（此处以日志模拟）。
+     * 抽成可复写方法，便于测试业务抛异常时的重试行为。
+     */
+    protected void process(InboundCompletedMessage message) {
         log.info("处理入库完成通知：messageId={}, inboundNo={}, inboundId={}, warehouseId={}",
                 message.getMessageId(), message.getInboundNo(), message.getInboundId(), message.getWarehouseId());
     }

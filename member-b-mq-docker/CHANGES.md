@@ -45,3 +45,32 @@
 - **幂等**：入库单级别幂等（`COMPLETED` 禁止重复）已存在于业务层；消费端再加一层 `messageId` 的 Redis 幂等，应对 MQ 重复投递/消费者重试。
 - **一致性**：`AFTER_COMMIT` 保证「先落库、后通知」；不会出现回滚后仍发通知。
 - **性能**：`@Async` 线程池让 HTTP 请求不被 MQ 投递拖慢。
+
+## 7. 补充修复（评审反馈）
+
+### 7.1 消费端幂等去重的失败重试修复
+
+原实现「先 `SETNX` 抢去重标记，再执行业务处理」，若业务处理抛异常，消息重投时会被误判为「重复」直接跳过，导致消息丢失。
+
+修复：`InboundNotificationConsumer` 将业务处理抽为 `process(message)` 方法，`handle` 内捕获业务异常后**删除去重键并重抛**，让 `acknowledge-mode: auto` 触发消息重投后能重新处理。
+
+```java
+try {
+    process(message);
+} catch (RuntimeException ex) {
+    stringRedisTemplate.delete(dedupKey);
+    throw ex;
+}
+```
+
+### 7.2 补充自动化测试
+
+新增 5 个单元测试，覆盖本功能的全部技术点（原先仅靠手工运行日志验证）：
+
+| 测试类 | 覆盖点 |
+| --- | --- |
+| `config/AsyncConfigTest.java` | 线程池核心/最大/队列/线程名前缀配置 |
+| `config/RabbitMqConfigTest.java` | 交换机/队列/绑定的声明与持久化 |
+| `mq/InboundNotificationPublisherTest.java` | 生产端投递消息体与 messageId 生成 |
+| `mq/InboundCompletedEventListenerTest.java` | 事件监听器委托 Publisher 投递 |
+| `mq/InboundNotificationConsumerTest.java` | 空消息丢弃、首次处理、重复跳过、业务失败删除去重键并重抛 |
