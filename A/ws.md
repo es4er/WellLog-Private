@@ -1,6 +1,8 @@
 # Web Service 功能（任务 4）技术文档
 
 > 本文档基于当前工作区实际代码、测试文件与配置整理，内容与实现保持一致，不虚构实现，不包含任何真实密码、Token、密码哈希或 `infra/.env` 内容。
+>
+> **证据口径**：本文中的 35 个单元测试、9 个集成测试及 44/44 结果为文档历史记录；当前工作区未保留 `target/surefire-reports`，本次文档整理未重新执行测试。源码用例数量可通过测试源码核实。
 
 ---
 
@@ -50,6 +52,20 @@
 - 服务端将已有的 `InventoryService.queryInventoryWithDetail()` 结果转换为 SOAP 契约 DTO。
 - 客户端通过 `WebServiceTemplate` 编解码，向服务端发起 SOAP 请求。
 - 认证环节：客户端先经 `/user/login` 获取 JWT，再由拦截器注入 `Authorization` 头。
+
+### 1.4 改造前后对比
+
+| 维度 | 改造前 | 改造后 | 证据/说明 |
+|---|---|---|---|
+| 调用方式 | REST `GET /inventory/list-with-detail` | SOAP `POST /inventory/ws` | 源码与 XSD |
+| 协议与数据 | HTTP + JSON | SOAP 1.1 + XML | `InventoryWsService.xsd` |
+| 服务端入口 | `InventoryController` | `InventoryWsEndpoint` | `@Endpoint` / `@PayloadRoot` |
+| 客户端入口 | 无 SOAP 客户端 | `InventoryWsClientImpl` | `WebServiceTemplate` |
+| 数据形态 | `InvInventoryDetailVO` JSON | `WsInventoryDetailDTO` XML | JAXB 映射 |
+| 认证 | 现有 JWT 过滤器 | SOAP 客户端 JWT + 服务端 `JwtAuthenticationFilter` | D-3 认证链路 |
+| 业务复用 | `InventoryService.queryInventoryWithDetail()` | 同一只读方法 | 未新增库存业务逻辑 |
+| 生产接入 | 原 REST Controller 链路 | SOAP 服务端已注册；SOAP 客户端未接入 Controller | 全仓检索未发现业务调用 |
+| 性能数据 | 无 | 待测 | 无真实测量 |
 
 ---
 
@@ -133,6 +149,7 @@
 
 - 配置项 `wms.webservice.client.default-uri`，默认值 `http://localhost:8088/inventory/ws`。
 - 客户端把该地址作为 SOAP 请求的目标端点。
+- **生产接入现状**：`InventoryWsClientImpl` 已注册为 Spring `@Service`，但当前未被 `InventoryController` 或其他生产业务代码调用；SOAP 客户端调用主要出现在集成测试中，不能表述为“已替换现有 REST 查询入口”。
 
 ---
 
@@ -227,6 +244,33 @@ bearerToken() -> WsAuthTokenProvider.authorizationHeaderFor(soapEndpoint)
 - 当前 v1 客户端没有实现专门的 702 识别逻辑，不会因此主动清除 Token 缓存，也不会触发自动重试。
 - 集成测试验证的是：匿名 SOAP 请求返回的 702 响应是 JSON（`Content-Type: application/json`）而非 SOAP XML，Spring-WS 解析时抛出 `SoapMessageCreationException`，从而确保匿名请求**不会被误判为合法的 SOAP 响应或成功的空数据**（`anonymousSoapRequestIsRejectedAs702AndNotTreatedAsSuccess`）。
 
+### 4.7 Mermaid 认证 SOAP 调用流程图
+
+```mermaid
+flowchart LR
+  subgraph rest [现有 REST 链路 - 未改为 SOAP]
+    C["InventoryController"] --> S["InventoryService.queryInventoryWithDetail"]
+  end
+  subgraph ws [Web Service 独立链路 - 客户端当前仅测试调用]
+    T["测试 / InventoryWsIntegrationTest"] --> WC["InventoryWsClientImpl"]
+    WC --> WST["WebServiceTemplate"]
+    WST --> JWT["JwtAuthorizationClientInterceptor"]
+    JWT --> P["WsAuthTokenProvider / LoginApiWsAuthTokenProvider"]
+    P -->|"POST /user/login"| U["UserController.login"]
+    U -->|"JWT"| P
+    P -->|"Bearer Token"| JWT
+    JWT -->|"Authorization: Bearer"| N["NoRedirectHttpUrlConnectionMessageSender"]
+    N -->|"SOAP POST /inventory/ws"| F["JwtAuthenticationFilter"]
+    F --> E["InventoryWsEndpoint"]
+    E --> S
+  end
+  S --> I["InventoryServiceImpl"]
+  I --> M["InvInventoryMapper.selectListWithDetail"]
+  M --> DB[(MySQL)]
+```
+
+> 图中 `Authorization: Bearer` 仅表示请求头位置，不包含真实 Token；截取请求时也必须脱敏。
+
 ---
 
 ## 5. 配置与运行说明
@@ -270,78 +314,143 @@ wms:
 
 - 服务默认端口：`8088`（`server.port`）。
 - SOAP 端点：`/inventory/ws`。
-- WSDL 地址：`http://localhost:8088/inventory/ws/inventoryWs.wsdl`（由 `DefaultWsdl11Definition` Bean 名 `inventoryWs` 生成）。
+- WSDL 地址（默认运行配置）：`http://localhost:8088/inventory/ws/inventoryWs.wsdl`（由 `DefaultWsdl11Definition` Bean 名 `inventoryWs` 生成）。集成测试使用 `RANDOM_PORT` 随机端口，不固定 8088。
 - 访问 WSDL / SOAP 需携带有效 JWT（`Authorization: Bearer <token>`），否则返回 200 + JSON 702。
 
 ---
 
 ## 6. 测试与验证结果
 
-> 以下为当前工作区 `target/surefire-reports` 中**留存报告**的汇总，未在本次文档整理时重新运行任何测试。
+> 以下为文档历史记录。当前工作区 `target/surefire-reports` 不存在，本次文档整理未重新运行任何测试；源码中的 `@Test` 数量可以核实，历史通过结果不能视为本次复核结果。
 
 ### 6.1 2-B / 2-C 已有测试结果
 
-| 测试类 | 用例数 | 结果 |
+| 测试类 | 用例数 | 历史结果 |
 |---|---|---|
-| `InventoryWsEndpointTest`（2-B） | 2 | PASS（0/0/0） |
-| `InventoryWsClientImplTest`（2-C） | 4 | PASS（0/0/0） |
-| `WsInventoryDetailJAXBTest`（JAXB 编解码） | 3 | PASS（0/0/0） |
-| `XsdInventoryWsConsistencyTest`（XSD 契约一致性） | 1 | PASS（0/0/0） |
+| `InventoryWsEndpointTest`（2-B） | 2 | PASS（0/0/0，文档记录） |
+| `InventoryWsClientImplTest`（2-C） | 4 | PASS（0/0/0，文档记录） |
+| `WsInventoryDetailJAXBTest`（JAXB 编解码） | 3 | PASS（0/0/0，文档记录） |
+| `XsdInventoryWsConsistencyTest`（XSD 契约一致性） | 1 | PASS（0/0/0，文档记录） |
 
 - `InventoryWsEndpointTest`：验证 Endpoint 把 `InvInventoryDetailVO` 转换为响应 DTO（含演示物料字段）、空列表返回空响应。
 - `InventoryWsClientImplTest`：验证客户端返回列表、空列表、SOAP Fault 传播、传输异常传播。
 - `WsInventoryDetailJAXBTest`：验证 DTO 编组 / 解组、响应重复元素编组。
 - `XsdInventoryWsConsistencyTest`：验证 XSD 含目标命名空间、请求/响应根元素、`inventoryDetail`、`maxOccurs="unbounded"`、关键字段。
 
-### 6.2 D-3 单元测试（35 个）
+### 6.2 Web Service 单元测试（35 个）
 
-当前留存的单元测试合计 **35 个**，全部通过（0 failures / 0 errors / 0 skipped）：
+当前文档记录的 Web Service 单元测试合计 **35 个**，历史结果为全部通过（0 failures / 0 errors / 0 skipped）：
 
-| 测试类 | 用例数 |
-|---|---|
-| `LoginApiWsAuthTokenProviderTest`（D-3-1） | 16 |
-| `JwtAuthorizationClientInterceptorTest`（D-3-2） | 9 |
-| `InventoryWsClientImplTest`（2-C） | 4 |
-| `WsInventoryDetailJAXBTest` | 3 |
-| `InventoryWsEndpointTest`（2-B） | 2 |
-| `XsdInventoryWsConsistencyTest` | 1 |
-| **合计** | **35** |
+| 测试类 | 分类 | 用例数 |
+|---|---|---:|
+| `LoginApiWsAuthTokenProviderTest` | D-3-1 | 16 |
+| `JwtAuthorizationClientInterceptorTest` | D-3-2 | 9 |
+| **D-3 小计** | **D-3** | **25** |
+| `InventoryWsClientImplTest` | 2-C | 4 |
+| `WsInventoryDetailJAXBTest` | 2-B/2-C | 3 |
+| `InventoryWsEndpointTest` | 2-B | 2 |
+| `XsdInventoryWsConsistencyTest` | 2-B/2-C | 1 |
+| **2-B/2-C 小计** | **2-B/2-C** | **10** |
+| **合计** |  | **35** |
 
 D-3-1 关键覆盖：首次登录返回 Bearer、连续调用复用缓存、临近过期重新登录、exp 缺失 5 分钟兜底、不同 origin 分桶、URI 安全校验（userinfo / 非 http 协议 / 非本机 http / 主机允许列表 / query / fragment）、IPv6 规范化与回环校验、登录业务失败清晰上报、重定向不跟随、缺凭据显式报错、异常不泄露凭据。
 
 D-3-2 关键覆盖：SOAP 请求发送 Authorization 头、认证信息不写入 Envelope / MIME Header、Provider 失败即中断且不发送请求、仅写传输层头、非 Header 连接保持原样、SOAP Fault 不清缓存、网络异常不清缓存、SOAP 不跟随重定向且目标收不到凭据、REST 工厂不跟随重定向。
 
-### 6.3 D-3-4 真实认证集成测试（9 个）
+### 6.3 D-3-4 集成测试（9 个，含真实认证与边界用例）
 
-`InventoryWsIntegrationTest` 报告：`tests=9 failures=0 errors=0 skipped=0`（报告时间 2026-11-14 21:52:38）。
+`InventoryWsIntegrationTest` 历史报告：`tests=9 failures=0 errors=0 skipped=0`（报告时间 2026-11-14 21:52:38，当前报告未保留）。
 
-| 测试方法 | 结果 | 覆盖点 |
+| 测试方法 | 历史结果 | 覆盖点 |
 |---|---|---|
-| `springContextLoadsAndSoapServerBeansRegistered` | PASS | 上下文、Endpoint、唯一 Provider、拦截器、Sender、模板装配 |
-| `soapFaultOverHttpThrowsSoapFaultClientException` | PASS | SOAP Fault 边界 |
-| `wsdlAccessibleOverHttpVerifiedSoap11BindingAndOperation` | PASS | JWT 登录 + 认证 WSDL GET + 禁止重定向 |
-| `anonymousWsdlRequestIsRejectedAs702AndNotTreatedAsSuccess` | PASS | 匿名 WSDL 拒绝（200+702） |
-| `serviceUnavailableThrowsTransportException` | PASS | 服务不可用边界 |
-| `realSoapQueryViaInventoryWsClientReturnsDemoData` | PASS | 认证 SOAP 全链路 + 演示数据 |
-| `soapQueryResultConsistentWithRestListWithDetail` | PASS | REST/SOAP 一致性 |
-| `emptySoapResponseReturnsEmptyList` | PASS | 合法空 SOAP 响应 |
-| `anonymousSoapRequestIsRejectedAs702AndNotTreatedAsSuccess` | PASS | 匿名 SOAP 拒绝（200+702，不误判成功） |
+| `springContextLoadsAndSoapServerBeansRegistered` | PASS（文档记录） | 上下文、Endpoint、唯一 Provider、拦截器、Sender、模板装配 |
+| `soapFaultOverHttpThrowsSoapFaultClientException` | PASS（文档记录） | SOAP Fault 边界 |
+| `wsdlAccessibleOverHttpVerifiedSoap11BindingAndOperation` | PASS（文档记录） | JWT 登录 + 认证 WSDL GET + 禁止重定向 |
+| `anonymousWsdlRequestIsRejectedAs702AndNotTreatedAsSuccess` | PASS（文档记录） | 匿名 WSDL 拒绝（200+702） |
+| `serviceUnavailableThrowsTransportException` | PASS（文档记录） | 服务不可用边界 |
+| `realSoapQueryViaInventoryWsClientReturnsDemoData` | PASS（文档记录） | 认证 SOAP 全链路 + 演示数据 |
+| `soapQueryResultConsistentWithRestListWithDetail` | PASS（文档记录） | REST/SOAP 一致性 |
+| `emptySoapResponseReturnsEmptyList` | PASS（文档记录） | 合法空 SOAP 响应 |
+| `anonymousSoapRequestIsRejectedAs702AndNotTreatedAsSuccess` | PASS（文档记录） | 匿名 SOAP 拒绝（200+702，不误判成功） |
 
-- 真实认证集成测试 **9/9、0 skipped**，说明真实登录、认证 WSDL、认证 SOAP、一致性用例均实际执行，未因缺少凭据被跳过。
-- 测试只读查询库存，不执行库存写入。
+- 其中 `wsdlAccessibleOverHttpVerifiedSoap11BindingAndOperation`、`realSoapQueryViaInventoryWsClientReturnsDemoData`、`soapQueryResultConsistentWithRestListWithDetail` 为真实认证链路用例（3 个）；其余 6 个为装配/边界用例。
+- 历史报告为 **9/9、0 skipped**，表示当时真实登录、认证 WSDL、认证 SOAP、一致性用例均实际执行；当前无报告可复核。
+- `InventoryWsIntegrationTest` 中的真实联调用例使用 `assumeRealChainAvailable()`；缺少 `WS_AUTH_USERNAME`、`WS_AUTH_PASSWORD` 或 `DB_PASSWORD` 时会跳过并标记 BLOCKED，不会读取或打印变量值。
+- 测试只读查询库存，不执行库存写入；成功登录会按既有登录逻辑产生审计记录并更新 `last_login_at`，这属于登录固有副作用。
 
-### 6.4 汇总口径说明
+### 6.4 汇总口径与测试覆盖统计
 
-- 当前留存报告的汇总为 **44/44 通过**（35 个单元测试 + 9 个集成测试）。
-- 该 44/44 是**当前留存报告**的汇总结果，本文档**不宣称本次重新运行了全部测试**。
+| 测试类 | 层级 | 源码 `@Test` 数 | 历史执行结果（文档记录） | 当前证据状态 |
+|---|---|---:|---|---|
+| `InventoryWsEndpointTest` | 单元 | 2 | PASS，0 失败/错误/跳过 | 无当前 Surefire 报告 |
+| `InventoryWsClientImplTest` | 单元 | 4 | PASS，0 失败/错误/跳过 | 无当前 Surefire 报告 |
+| `WsInventoryDetailJAXBTest` | 单元 | 3 | PASS，0 失败/错误/跳过 | 无当前 Surefire 报告 |
+| `XsdInventoryWsConsistencyTest` | 单元 | 1 | PASS，0 失败/错误/跳过 | 无当前 Surefire 报告 |
+| `LoginApiWsAuthTokenProviderTest` | 单元 | 16 | PASS，0 失败/错误/跳过 | 无当前 Surefire 报告 |
+| `JwtAuthorizationClientInterceptorTest` | 单元 | 9 | PASS，0 失败/错误/跳过 | 无当前 Surefire 报告 |
+| `InventoryWsIntegrationTest` | 集成 | 9 | 9/9，0 skipped，报告时间 2026-11-14 21:52:38 | 无当前 Surefire 报告 |
+| **合计** |  | **44（35 单元 + 9 集成）** | **44/44 通过** | **历史记录，当前不可复核** |
+
+- 历史报告记录的汇总为 **44/44 通过**（35 个单元测试 + 9 个集成测试）。
+- 该 44/44 是**历史报告记录**，本文档不宣称本次重新运行了全部测试，也不宣称当前工作区仍保留该报告。
 - 此前“单元回归 35/35 连续多次通过”属于历史记录，本次文档整理未重新运行验证。
+- D-3-3 没有独立测试类，其装配证据主要来自 `springContextLoadsAndSoapServerBeansRegistered`，未单独计入用例数。
+
+### 6.5 实际运行结果
+
+以下为文档历史记录中的集成测试结果（含真实认证链路与边界用例），本次未重新执行：
+
+| 场景 | 结果 | 来源/说明 |
+|---|---|---|
+| WSDL 访问 | `http://127.0.0.1:<随机端口>/inventory/ws/inventoryWs.wsdl` | 历史集成测试（`RANDOM_PORT`） |
+| 认证 SOAP 查询 | 返回 DEMO 库存明细 | `realSoapQueryViaInventoryWsClientReturnsDemoData` |
+| 物料编码 | `DEMO-MAT-001` | 集成测试断言 |
+| 批次编号 | `DEMO-BATCH-001` | 集成测试断言 |
+| 库位编码 | `DEMO-A-01` | 集成测试断言 |
+| 可用库存 | `20` | 集成测试断言 |
+| REST/SOAP 一致性 | 按 `inventoryId` 对齐，关键字段一致 | `soapQueryResultConsistentWithRestListWithDetail` |
+| 匿名 SOAP 请求 | HTTP 200 + JSON 702，不被误判为成功 | `anonymousSoapRequestIsRejectedAs702AndNotTreatedAsSuccess` |
+| 匿名 WSDL 请求 | HTTP 200 + JSON 702 | `anonymousWsdlRequestIsRejectedAs702AndNotTreatedAsSuccess` |
+| SOAP Fault | 抛出 `SoapFaultClientException` | `soapFaultOverHttpThrowsSoapFaultClientException` |
+| 服务不可用 | 传输异常 | `serviceUnavailableThrowsTransportException` |
+
+### 6.6 性能指标
+
+| 指标 | 当前值 | 样本量 | 说明 |
+|---|---|---:|---|
+| SOAP 单次往返耗时 | 待测 | 0 | 无真实测量 |
+| 首次登录 + SOAP 调用耗时 | 待测 | 0 | 无真实测量 |
+| 缓存 Token 后 SOAP 调用耗时 | 待测 | 0 | 无真实测量 |
+| 平均耗时 | 待测 | 0 | 无真实测量 |
+| P95 耗时 | 待测 | 0 | 无真实测量 |
+| WSDL 获取耗时 | 待测 | 0 | 无真实测量 |
+| 生产调用次数/成功率 | 待测 | 0 | 客户端未接入生产入口 |
+| 相对 REST 的性能提升 | 待测 | 0 | 不得声称性能提升 |
+
+### 6.7 截图占位
+
+当前工作区 `A/` 下没有图片文件，以下截图均待补。截图中的 `Authorization`、JWT、账号和数据库信息必须脱敏。
+
+| 截图位置 | 建议图注 | 状态 |
+|---|---|---|
+| WSDL 页面 | `inventoryWs.wsdl` 的 SOAP 1.1 binding 与 `queryInventoryWithDetail` 操作 | 待补 |
+| 认证 SOAP 请求/响应 | `POST /inventory/ws` 请求与 DEMO 库存响应，`Authorization: Bearer <redacted>` | 待补 |
+| 匿名 SOAP 请求 | HTTP 200 + JSON 702 响应 | 待补 |
+| 测试报告 | `InventoryWsIntegrationTest` 9/9 及单元测试汇总 | 待补 |
+
+### 6.8 效果分析
+
+- Web Service 提供了标准 SOAP 1.1 契约，服务端复用现有 `InventoryService`，没有新增库存业务逻辑或写入逻辑。
+- JWT 认证链路覆盖登录、Token 缓存、传输层请求头注入和禁止重定向；匿名 702、SOAP Fault、服务不可用等边界已有历史测试记录。
+- 代价包括 XML/JAXB 编解码、SOAP 协议封装和 Token 获取；当前没有逐次调用耗时、调用次数或生产成功率数据，不能声称性能提升。
+- SOAP 客户端当前未接入现有 Controller，属于独立能力；现有 REST 查询链路保持不变。
 
 ---
 
 ## 7. 已知限制与遗留问题
 
 1. **`httpRedirectIsNotFollowed` 历史偶发失败**
-   - 当前最新报告为 PASS；历史上有偶发失败（曾在完整回归中出现 1 次、隔离运行 5 次中出现 2 次）。
+   - 历史最新记录为 PASS；当前 Surefire 报告未保留，无法复核。历史上有偶发失败（曾在完整回归中出现 1 次、隔离运行 5 次中出现 2 次）。
    - 尚未定位到确定性根因，可能与本地 `com.sun.net.httpserver.HttpServer` / JDK `HttpClient` 的时序或响应处理有关。
    - 属于独立遗留事项，未在 D-3 阶段修复，建议单独跟踪。
 
@@ -366,6 +475,15 @@ D-3-2 关键覆盖：SOAP 请求发送 Authorization 头、认证信息不写入
 
 8. **认证开关默认关闭**
    - `wms.webservice.client.auth.enabled=false` 时保持原有客户端行为，启用后才挂拦截器与禁止重定向发送器。
+
+9. **测试证据未保留与集成测试可跳过**
+   - 当前工作区未保留 `target/surefire-reports`，44/44 为历史记录；验收前需恢复历史报告或经审批后补测。
+   - `InventoryWsIntegrationTest` 依赖真实登录凭据与数据库环境，缺少环境变量时会跳过，因此“9/9、0 skipped”不能脱离当时环境复现。
+   - 成功登录会产生审计记录并更新 `last_login_at`，不应仅为补齐性能数据而重复执行。
+
+10. **SOAP 客户端未接入生产 Controller**
+   - `InventoryWsClientImpl` 当前未被业务 Controller 调用；现有库存查询入口仍是 REST `GET /inventory/list-with-detail`。
+   - SOAP 客户端属于独立能力，不能表述为“已替换现有 REST 查询入口”。
 
 ---
 
