@@ -1,11 +1,20 @@
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { ChatDotRound, Collection, Delete, Document, Download, Files, Plus, Refresh, Upload } from '@element-plus/icons-vue'
 import { knowledgeApi } from '../api/knowledge'
+import KnowledgeGraph from '../components/KnowledgeGraph.vue'
+import { useSession } from '../composables/useSession'
+import { knowledgeRoles, knowledgeLibraryLabels as labels } from '../data/knowledgeLibraries'
 
 const formats = ['pdf', 'docx', 'txt', 'md']
-const labels = { personal: '个人资料', system: '系统资料', all: '全部授权资料' }
+const route = useRoute()
+const { activeRoleId } = useSession()
+const preferredRole = computed(() => (
+  activeRoleId.value === 'admin' ? route.query.demoRole || 'admin' : activeRoleId.value
+).toString().toUpperCase())
+const activeJobRole = ref(preferredRole.value)
 const statusLabels = { pending: '排队中', indexing: '索引中', ready: '已就绪', failed: '索引失败' }
 const answerLabels = {
   answered: '依据资料作答',
@@ -19,32 +28,47 @@ const settingsError = ref('')
 const documents = ref([])
 const documentsLoading = ref(false)
 const documentsError = ref('')
-const activeView = ref('documents')
-const activeLibrary = ref('personal')
-const chatScope = ref('personal')
+const requestedView = String(route.query.view || '')
+const activeView = ref(['documents', 'chat', 'graph'].includes(requestedView) ? requestedView : 'documents')
+const activeLibrary = ref('role')
+const chatScope = ref('all')
 const search = ref('')
 const question = ref('')
 const chatError = ref('')
 const askPending = ref(false)
+const answerElapsed = ref(0)
 const fileInput = ref(null)
 const working = ref(false)
 const downloading = ref('')
 const sourcePanel = ref(null)
 const transcript = ref(null)
-const threads = ref({ personal: [], system: [], all: [] })
+const threads = ref({ personal: [], system: [] })
 const selectedAnswer = ref(null)
 
 let fileTarget
 let settingsRequest
 let documentRequest
 let answerRequest
+let answerTimer
 let pollTimer
 let messageSequence = 0
 let disposed = false
 
 const systemAccess = computed(() => settings.value?.systemAccess ?? 'none')
-const libraries = computed(() => systemAccess.value === 'none' ? ['personal'] : ['personal', 'system'])
-const canWrite = computed(() => activeLibrary.value === 'personal' || systemAccess.value === 'write')
+const availableRoles = computed(() => settings.value?.availableRoleCodes ?? [])
+const roleLabel = computed(() => knowledgeRoles[activeJobRole.value]?.label || '未分配岗位')
+const libraries = computed(() => systemAccess.value === 'none' ? ['personal'] : ['system', ...(availableRoles.value.length ? ['role'] : []), 'personal'])
+const canWrite = computed(() => activeLibrary.value === 'personal' || (
+  activeLibrary.value === 'role' ? settings.value?.canManageRoleDocuments : systemAccess.value === 'write'
+))
+const categories = computed(() => [
+  { id: 'system', label: '公共资料', description: '各岗位共享阅读，统一查阅通用制度与系统操作说明。', examples: ['通用制度', '系统操作说明'], access: '各岗位共享 · 管理员维护' },
+  { id: 'role', label: '岗位资料', description: `面向${roleLabel.value}，按岗位授权查阅对应业务资料。`, examples: knowledgeRoles[activeJobRole.value]?.examples || [], access: `${roleLabel.value}可读 · 管理员维护` },
+  { id: 'personal', label: '个人资料', description: '按账号独立保存个人笔记与参考文件，仅本人可见。', examples: ['个人工作笔记', '个人参考文件'], access: '仅所属账号可见 · 本人维护' }
+])
+const selectedCategory = computed(() => categories.value.find(item => item.id === activeLibrary.value))
+const threadKey = (scope = chatScope.value, role = activeJobRole.value) => ['role', 'all'].includes(scope) ? `${scope}:${role}` : scope
+const documentCount = (library) => documents.value.filter(item => item.library === library).length
 const libraryDocuments = computed(() => documents.value.filter((item) => item.library === activeLibrary.value))
 const visibleDocuments = computed(() => {
   const term = search.value.trim().toLocaleLowerCase()
@@ -54,7 +78,7 @@ const activeCount = computed(() => libraryDocuments.value.filter((item) => item.
 const indexingCount = computed(() => libraryDocuments.value.filter((item) => isIndexing(item)).length)
 const maxUploadBytes = computed(() => settings.value?.maxUploadBytes ?? 10 * 1024 * 1024)
 const maxQuestionLength = computed(() => settings.value?.maxQuestionLength ?? 1200)
-const visibleMessages = computed(() => threads.value[chatScope.value])
+const visibleMessages = computed(() => threads.value[threadKey()] || [])
 const displayedCitations = computed(() => {
   const chosen = visibleMessages.value.find((message) => message.id === selectedAnswer.value)
   return chosen?.citations ?? [...visibleMessages.value].reverse().find((message) => message.citations?.length)?.citations ?? []
@@ -81,7 +105,8 @@ function modeLabel(mode) {
 
 function invalidateCitations() {
   const activeVersions = new Map(documents.value.map((item) => [item.id, item.activeVersion]))
-  for (const messages of Object.values(threads.value)) {
+  for (const [key, messages] of Object.entries(threads.value)) {
+    if (key.includes(':') && !key.endsWith(`:${activeJobRole.value}`)) continue
     for (const message of messages) {
       if (!message.citations?.some((citation) => activeVersions.get(citation.documentId) !== citation.version)) continue
       message.content = '引用资料已更新或移除，请重新提问。'
@@ -105,7 +130,7 @@ async function refreshDocuments({ quiet = false } = {}) {
   documentRequest = request
   if (!quiet) documentsLoading.value = true
   try {
-    const latest = await knowledgeApi.documents('all', request.signal)
+    const latest = await knowledgeApi.documents('all', request.signal, activeJobRole.value)
     if (request.signal.aborted) return
     documents.value = latest
     documentsError.value = ''
@@ -136,6 +161,9 @@ async function loadSettings() {
       chatScope.value = 'all'
     }
     settings.value = nextSettings
+    activeJobRole.value = nextSettings.availableRoleCodes?.includes(preferredRole.value)
+      ? preferredRole.value : nextSettings.availableRoleCodes?.[0] || ''
+    if (!libraries.value.includes(activeLibrary.value)) activeLibrary.value = libraries.value[0]
     await refreshDocuments()
   } catch (error) {
     if (!request.signal.aborted) settingsError.value = error.message
@@ -151,13 +179,14 @@ function openView(view) {
 }
 
 function chooseLibrary(library) {
+  if (!libraries.value.includes(library)) return
   activeLibrary.value = library
   search.value = ''
 }
 
 function chooseFile(document) {
   if (working.value || !canWrite.value) return
-  fileTarget = { id: document?.id, library: activeLibrary.value }
+  fileTarget = { id: document?.id, library: activeLibrary.value, roleCode: activeJobRole.value }
   fileInput.value.value = ''
   fileInput.value.click()
 }
@@ -179,7 +208,7 @@ async function saveFile(event) {
       await knowledgeApi.replace(fileTarget.id, file)
       ElMessage.success('新版已提交，索引完成后生效。')
     } else {
-      await knowledgeApi.upload(file, fileTarget.library)
+      await knowledgeApi.upload(file, fileTarget.library, fileTarget.roleCode)
       ElMessage.success('资料已上传，正在建立索引。')
     }
     await refreshDocuments()
@@ -268,7 +297,7 @@ function focusSources(message, citationId) {
 
 function newConversation() {
   if (askPending.value) return
-  threads.value[chatScope.value] = []
+  threads.value[threadKey()] = []
   selectedAnswer.value = null
   chatError.value = ''
 }
@@ -288,17 +317,25 @@ async function ask() {
   const text = question.value.trim()
   if (!text || askPending.value || !settings.value) return
   const scope = chatScope.value
-  const messages = threads.value[scope]
+  const key = threadKey(scope)
+  if (!threads.value[key]) threads.value[key] = []
+  const messages = threads.value[key]
   const history = messages.slice(-8).map(({ role, content }) => ({ role, content: content.slice(0, maxQuestionLength.value) }))
   const request = new AbortController()
   answerRequest = request
   askPending.value = true
+  const startedAt = performance.now()
+  answerElapsed.value = 0
+  clearInterval(answerTimer)
+  answerTimer = setInterval(() => {
+    answerElapsed.value = Math.floor((performance.now() - startedAt) / 1000)
+  }, 1000)
   chatError.value = ''
   question.value = ''
   messages.push({ id: ++messageSequence, role: 'user', content: text })
   scrollToLatest()
   try {
-    const result = await knowledgeApi.ask({ library: scope, question: text, history }, request.signal)
+    const result = await knowledgeApi.ask({ library: scope, roleCode: activeJobRole.value || undefined, question: text, history }, request.signal)
     if (request.signal.aborted) return
     const answer = {
       id: ++messageSequence,
@@ -306,7 +343,8 @@ async function ask() {
       content: result.answer,
       citations: result.citations,
       status: result.status,
-      mode: result.mode
+      mode: result.mode,
+      elapsedSeconds: ((performance.now() - startedAt) / 1000).toFixed(1)
     }
     messages.push(answer)
     selectedAnswer.value = answer.id
@@ -317,7 +355,8 @@ async function ask() {
     question.value = text
     chatError.value = error.message
   } finally {
-    if (!disposed) {
+    if (!disposed && answerRequest === request) {
+      clearInterval(answerTimer)
       answerRequest = null
       askPending.value = false
       scrollToLatest()
@@ -325,10 +364,27 @@ async function ask() {
   }
 }
 
+watch(activeJobRole, () => {
+  selectedAnswer.value = null
+  if (!settingsLoading.value && settings.value) {
+    documents.value = []
+    refreshDocuments()
+  }
+})
+watch(preferredRole, () => {
+  answerRequest?.abort()
+  clearInterval(answerTimer)
+  askPending.value = false
+  question.value = ''
+  documents.value = []
+  selectedAnswer.value = null
+  loadSettings()
+})
 onMounted(loadSettings)
 onBeforeUnmount(() => {
   disposed = true
   clearTimeout(pollTimer)
+  clearInterval(answerTimer)
   settingsRequest?.abort()
   documentRequest?.abort()
   answerRequest?.abort()
@@ -339,8 +395,8 @@ onBeforeUnmount(() => {
   <section class="knowledge-page">
     <header class="knowledge-header">
       <div>
-        <h1>私有资料库</h1>
-        <p>管理可访问的资料，按来源核对问答结果。</p>
+        <h1>{{ roleLabel }}资料库</h1>
+        <p>公共资料共享、岗位资料按角色授权、个人资料仅本人可见。</p>
       </div>
       <span v-if="settings" class="mode-chip"><span></span>{{ modeLabel(settings.mode) }}</span>
     </header>
@@ -352,6 +408,30 @@ onBeforeUnmount(() => {
     </div>
 
     <template v-else>
+      <section class="library-categories" aria-label="资料分类">
+        <button
+          v-for="category in categories" :key="category.id" type="button"
+          class="library-category" :class="{ selected: activeLibrary === category.id }"
+          :aria-label="'查看' + category.label"
+          :aria-pressed="activeLibrary === category.id" :disabled="!libraries.includes(category.id)"
+          @click="chooseLibrary(category.id); openView('documents')"
+        >
+          <span class="library-category-heading"><strong>{{ category.label }}</strong><span>{{ documentCount(category.id) }} 份</span></span>
+          <span class="library-category-description">{{ category.description }}</span>
+          <span class="library-category-examples"><span v-for="example in category.examples" :key="example">{{ example }}</span></span>
+          <span class="library-category-access">{{ category.access }}</span>
+        </button>
+      </section>
+      <div class="knowledge-role-context">
+        <label v-if="settings.canManageRoleDocuments" class="scope-select">
+          <span>查看岗位</span>
+          <select v-model="activeJobRole" :disabled="askPending || working" aria-label="查看岗位">
+            <option v-for="code in availableRoles" :key="code" :value="code">{{ knowledgeRoles[code]?.label || code }}</option>
+          </select>
+        </label>
+        <span v-else>当前岗位：{{ roleLabel }}</span>
+        <span>{{ activeLibrary === 'personal' ? '个人资料始终归属于实际登录账号。' : '公共与岗位资料由系统管理员统一维护。' }}</span>
+      </div>
       <nav class="knowledge-navigation" aria-label="资料库功能">
         <button type="button" :aria-pressed="activeView === 'documents'" @click="openView('documents')">
           <Files aria-hidden="true" />资料管理
@@ -359,12 +439,15 @@ onBeforeUnmount(() => {
         <button type="button" :aria-pressed="activeView === 'chat'" @click="openView('chat')">
           <ChatDotRound aria-hidden="true" />知识问答
         </button>
+        <button type="button" :aria-pressed="activeView === 'graph'" @click="openView('graph')">
+          <Collection aria-hidden="true" />知识图谱
+        </button>
       </nav>
 
       <div v-if="activeView === 'documents'" class="knowledge-panel">
         <div class="panel-heading">
           <div>
-            <h2>资料管理</h2>
+            <h2>{{ labels[activeLibrary] }}<template v-if="activeLibrary === 'role'"> · {{ roleLabel }}</template></h2>
             <p>PDF、DOCX、TXT、Markdown · 单文件最多 {{ maxUploadBytes / (1024 * 1024) }} MB</p>
           </div>
           <input ref="fileInput" type="file" class="hidden-input" accept=".pdf,.docx,.txt,.md" @change="saveFile" />
@@ -391,6 +474,7 @@ onBeforeUnmount(() => {
         </div>
 
         <p v-if="documentsError" class="error-text document-error" role="alert">{{ documentsError }}</p>
+        <p class="library-scope-description">{{ selectedCategory?.description }}</p>
         <p class="document-summary" role="status">
           {{ libraryDocuments.length }} 份资料 · {{ activeCount }} 份可检索<span v-if="indexingCount"> · {{ indexingCount }} 份待更新</span>
         </p>
@@ -399,6 +483,7 @@ onBeforeUnmount(() => {
         <div v-else-if="!visibleDocuments.length" class="empty-panel">
           <Collection class="empty-icon" aria-hidden="true" />
           <strong>{{ search ? '未找到匹配文件' : '这个资料库暂无文件' }}</strong>
+          <p v-if="!search">建议收录：{{ selectedCategory?.examples.join('、') }}。</p>
           <p v-if="!search && canWrite">上传资料后，系统会自动建立索引。</p>
         </div>
 
@@ -438,6 +523,9 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
+      <KnowledgeGraph v-else-if="activeView === 'graph'" :role-code="activeJobRole" :role-label="roleLabel"
+        :libraries="libraries" :downloading="Boolean(downloading)"
+        @download="source => downloadDocument(source.documentId, source.fileName, source.version)" />
       <div v-else class="question-workspace">
         <div class="knowledge-panel conversation">
           <div class="panel-heading">
@@ -447,7 +535,8 @@ onBeforeUnmount(() => {
                 <span>检索范围</span>
                 <select v-model="chatScope" :disabled="askPending" @change="changeScope">
                   <option value="personal">个人资料</option>
-                  <option v-if="systemAccess !== 'none'" value="system">系统资料</option>
+                  <option v-if="systemAccess !== 'none'" value="system">公共资料</option>
+                  <option v-if="availableRoles.length" value="role">岗位资料 · {{ roleLabel }}</option>
                   <option v-if="systemAccess !== 'none'" value="all">全部授权资料</option>
                 </select>
               </label>
@@ -468,6 +557,7 @@ onBeforeUnmount(() => {
               <div class="message-meta">
                 <strong>{{ message.role === 'user' ? '你' : modeLabel(message.mode) }}</strong>
                 <span v-if="message.status" class="answer-status" :data-status="message.status">{{ answerLabels[message.status] ?? message.status }}</span>
+                <span v-if="message.elapsedSeconds" class="answer-duration">用时 {{ message.elapsedSeconds }} 秒</span>
               </div>
               <p v-if="!message.citations?.length">{{ message.content }}</p>
               <p v-else><template v-for="(part, index) in citedParts(message)" :key="index"><button
@@ -475,13 +565,16 @@ onBeforeUnmount(() => {
                 :aria-label="'查看引用 ' + part.citationId" @click="focusSources(message, part.citationId)"
               >{{ part.text }}</button><template v-else>{{ part.text }}</template></template></p>
               <p v-if="message.status === 'insufficient_evidence' && chatScope === 'personal' && systemAccess !== 'none'">
-                当前只检索个人资料。查询系统资料时，请将检索范围切换为「系统资料」或「全部授权资料」。
+                当前只检索个人资料。查询公共或当前岗位资料时，可切换相应检索范围或选择「全部授权资料」。
               </p>
               <button v-if="message.citations?.length" type="button" class="text-button citation-link" @click="focusSources(message)">
                 <Document aria-hidden="true" />查看 {{ message.citations.length }} 条引用
               </button>
             </article>
-            <p v-if="askPending" class="query-pending">正在检索授权资料并整理回答…</p>
+            <p v-if="askPending" class="query-pending" role="status">
+              <span>正在检索授权资料并整理回答…</span>
+              <span aria-hidden="true">已等待 {{ answerElapsed }} 秒</span>
+            </p>
           </div>
 
           <form class="question-form" @submit.prevent="ask">

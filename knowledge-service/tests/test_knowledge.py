@@ -1,12 +1,15 @@
 import io
 import json
 import socket
+import sqlite3
 import tempfile
 import threading
 import time
 import unittest
 import zipfile
+from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 from urllib import error, request
 from urllib.parse import unquote
 
@@ -17,7 +20,8 @@ from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 from documents import DocumentError, extract_chunks
 from main import create_app
 from models import Models, Settings, pack_vector, verified_response
-from storage import Identity, KnowledgeStore
+from rag import KnowledgeEngine, QUERY_CACHE_SIZE, QUERY_CACHE_TTL
+from storage import Identity, KnowledgeStore, SCHEMA
 
 
 KEY = "test-private-knowledge-sidecar-key-123"
@@ -62,8 +66,10 @@ class FixtureModels:
         self.updating = threading.Event()
         self.release = threading.Event()
         self.last_evidence = []
+        self.embedding_calls = []
 
     def embed(self, texts):
+        self.embedding_calls.append(tuple(texts))
         if any("等待发布" in text for text in texts):
             self.updating.set()
             if not self.release.wait(timeout=5):
@@ -85,7 +91,7 @@ class ServiceTest(unittest.TestCase):
         self.listener.bind(("127.0.0.1", 0))
         self.addCleanup(self.listener.close)
         self.url = "http://127.0.0.1:" + str(self.listener.getsockname()[1])
-        app = create_app(configured, self.models)
+        app = create_app(configured, self.models, graph_repository=False)
         self.server = uvicorn.Server(uvicorn.Config(app, log_level="error", access_log=False, ws="none"))
         self.thread = threading.Thread(target=self.server.run, kwargs={"sockets": [self.listener]}, daemon=True)
         self.thread.start()
@@ -107,8 +113,9 @@ class ServiceTest(unittest.TestCase):
             time.sleep(0.025)
         raise AssertionError("Expected condition was not reached")
 
-    def api(self, method, path, data=None, content_type="application/json", user="alice", access="none", key=KEY):
+    def api(self, method, path, data=None, content_type="application/json", user="alice", access="none", key=KEY, roles=()):
         headers = {"X-Knowledge-Key": key, "X-Knowledge-User": user, "X-Knowledge-System-Access": access}
+        headers["X-Knowledge-Roles"] = ",".join(roles)
         if data is not None:
             headers["Content-Type"] = content_type
             if isinstance(data, dict):
@@ -123,7 +130,7 @@ class ServiceTest(unittest.TestCase):
             value = json.loads(raw) if response.headers.get("Content-Type") == "application/json" else raw
             return response.status, value, response.headers
 
-    def upload(self, filename, contents, library="personal", document_id=None, **kwargs):
+    def upload(self, filename, contents, library="personal", document_id=None, role_code=None, **kwargs):
         boundary = "welllog-fixture"
         form = (
             f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{filename}"\r\n'
@@ -131,6 +138,8 @@ class ServiceTest(unittest.TestCase):
         ).encode() + contents
         if document_id is None:
             form += f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="library"\r\n\r\n{library}'.encode()
+            if role_code:
+                form += f'\r\n--{boundary}\r\nContent-Disposition: form-data; name="roleCode"\r\n\r\n{role_code}'.encode()
         form += f"\r\n--{boundary}--\r\n".encode()
         return self.api("PUT" if document_id else "POST",
                         f"/documents/{document_id}" if document_id else "/documents",
@@ -188,6 +197,68 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(self.api("DELETE", f"/documents/{doc_id}")[0], 204)
         self.assertEqual(self.api("GET", f"/documents/{doc_id}/download")[0], 404)
         self.assertEqual(self.api("POST", "/chat", question)[1]["status"], "insufficient_evidence")
+
+        # Repeated questions reuse vectors, while replaced/deleted source material
+        # is still checked on every request throughout the scenario above.
+        self.assertEqual(self.models.embedding_calls.count((question["question"],)), 1)
+
+
+    def test_role_documents_are_filtered_for_listing_download_and_answers(self):
+        admin = {"user": "admin", "access": "write", "roles": ("ADMIN",)}
+        stock = {"user": "stock", "access": "read", "roles": ("INVENTORY",)}
+        warehouse = {"user": "warehouse", "access": "read", "roles": ("WAREHOUSE",)}
+        _, common, _ = self.upload("common.md", b"QS-42 common policy", "system", **admin)
+        _, stock_doc, _ = self.upload("inventory.md", b"QS-42 inventory policy", "role", role_code="INVENTORY", **admin)
+        _, warehouse_doc, _ = self.upload("warehouse.md", b"QS-42 warehouse policy", "role", role_code="WAREHOUSE", **admin)
+        _, private_doc, _ = self.upload("private.md", b"QS-42 private notes", **stock)
+        self.assertEqual(stock_doc["library"], "role")
+        self.assertEqual(stock_doc["roleCode"], "INVENTORY")
+        self.wait_for(lambda: all(doc["status"] == "ready" for doc in self.api("GET", "/documents", **admin)[1]))
+        self.wait_for(lambda: all(doc["status"] == "ready" for doc in self.api("GET", "/documents", **stock)[1]))
+
+        public_ids = {doc["id"] for doc in self.api("GET", "/documents?library=system", **warehouse)[1]}
+        self.assertEqual(public_ids, {common["id"]})
+        stock_ids = {doc["id"] for doc in self.api("GET", "/documents?library=all&roleCode=INVENTORY", **stock)[1]}
+        self.assertEqual(stock_ids, {common["id"], stock_doc["id"], private_doc["id"]})
+        self.assertEqual(self.api("GET", "/documents?library=role&roleCode=INVENTORY", **warehouse)[0], 403)
+        self.assertEqual(self.api("GET", f"/documents/{stock_doc['id']}/download", **warehouse)[0], 404)
+        self.assertEqual(self.api("GET", f"/documents/{warehouse_doc['id']}/download", **stock)[0], 404)
+        self.assertEqual(self.api("GET", f"/documents/{private_doc['id']}/download", **admin)[0], 404)
+        self.assertEqual(self.upload("forged.md", b"QS-42 forged", "role", role_code="INVENTORY", **stock)[0], 403)
+        self.assertEqual(self.upload("update.md", b"QS-42 update", document_id=stock_doc["id"], **stock)[0], 403)
+        self.assertEqual(self.api("DELETE", f"/documents/{stock_doc['id']}", **stock)[0], 403)
+        self.assertEqual(self.upload("missing-role.md", b"QS-42", "role", **admin)[0], 400)
+
+        response = self.api("POST", "/chat", {"library": "all", "roleCode": "INVENTORY", "question": "QS-42 policy"}, **stock)
+        self.assertEqual(response[0], 200)
+        self.assertEqual({item["title"] for item in self.models.last_evidence}, {"common.md", "inventory.md", "private.md"})
+        self.assertEqual(self.api("POST", "/chat", {"library": "role", "roleCode": "INVENTORY", "question": "QS-42"}, **warehouse)[0], 403)
+        self.assertEqual(self.api("GET", "/settings", **stock)[1]["availableRoleCodes"], ["INVENTORY"])
+        self.assertTrue(self.api("GET", "/settings", **admin)[1]["canManageRoleDocuments"])
+
+
+class LegacyMigrationTest(unittest.TestCase):
+    def test_existing_public_private_files_and_vectors_survive_role_migration(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "legacy.sqlite3"
+            legacy_schema = SCHEMA.replace("    role_code TEXT NOT NULL DEFAULT '',\n", "")
+            with closing(sqlite3.connect(path)) as connection:
+                connection.executescript(legacy_schema)
+                connection.execute("INSERT INTO documents VALUES ('public', '', 'system', 1, 1)")
+                connection.execute("INSERT INTO documents VALUES ('private', 'alice', 'personal', 1, 1)")
+                for document in ("public", "private"):
+                    connection.execute("INSERT INTO versions(document_id,version,file_name,media_type,original,status,updated_at) VALUES (?,1,?,'text/plain',?,'ready','2026-11-21')",
+                                       (document, document + ".txt", b"original QS-42"))
+                    connection.execute("INSERT INTO chunks VALUES (?,1,0,'line 1','QS-42','current',?)", (document, pack_vector((1.0, 0.0))))
+                connection.commit()
+            store = KnowledgeStore(path)
+            store.initialize()
+            alice = Identity("alice", "read", ("INVENTORY",))
+            self.assertEqual({doc["id"] for doc in store.list(alice, "all", "INVENTORY")}, {"public", "private"})
+            self.assertEqual(store.list(alice, "system")[0]["library"], "system")
+            self.assertEqual(store.download(alice, "private", 1)["original"], b"original QS-42")
+            self.assertEqual(len(list(store.candidates(alice, "all", "current", pack_vector((1.0, 0.0)), "INVENTORY"))), 2)
+            self.assertEqual(store.list(Identity("bob", "read", ("WAREHOUSE",)), "all", "WAREHOUSE")[0]["id"], "public")
 
 
 class ParserAndWorkflowTest(unittest.TestCase):
@@ -277,6 +348,43 @@ class ParserAndWorkflowTest(unittest.TestCase):
         self.assertEqual(verified_response(result, {"S1"})[1:], ("answered", ["S1"]))
         forged = dict(result, answer="伪造 [S2]", citation_ids=["S2"])
         self.assertEqual(verified_response(forged, {"S1"})[1:], ("insufficient_evidence", []))
+
+
+class ModelPerformanceTest(unittest.TestCase):
+    def test_preload_keeps_both_local_models_with_matching_chat_context(self):
+        client = Models(settings(Path("unused")))
+        calls = []
+
+        def model_request(url, body):
+            calls.append((url, body))
+            return {"embeddings": [[1.0, 0.0]]} if url.endswith("/api/embed") else {}
+
+        client.post = model_request
+        client.warmup()
+        self.assertEqual([url.rsplit("/", 1)[-1] for url, _ in calls], ["embed", "chat"])
+        self.assertTrue(all(body["keep_alive"] == "10m" for _, body in calls))
+        self.assertEqual(calls[1][1]["messages"], [])
+        self.assertEqual(calls[1][1]["options"]["num_ctx"], 8192)
+        calls.clear()
+        client.settings = Settings(**{**client.settings.__dict__, "keep_alive": "0"})
+        client.warmup()
+        self.assertEqual(calls, [])
+
+    def test_question_vectors_expire_and_stay_bounded_and_account_scoped(self):
+        models = FixtureModels(settings(Path("unused")))
+        engine = KnowledgeEngine(None, models)
+        alice, bob = Identity("alice", "read"), Identity("bob", "read")
+        with patch("rag.time.monotonic", return_value=10):
+            first = engine.query_vector(alice, "QS-42")
+            self.assertEqual(first, engine.query_vector(alice, "QS-42"))
+            engine.query_vector(bob, "QS-42")
+            self.assertEqual(models.embedding_calls.count(("QS-42",)), 2)
+        with patch("rag.time.monotonic", return_value=10 + QUERY_CACHE_TTL):
+            engine.query_vector(alice, "QS-42")
+            self.assertEqual(models.embedding_calls.count(("QS-42",)), 3)
+            for index in range(QUERY_CACHE_SIZE + 1):
+                engine.query_vector(alice, f"question {index}")
+            self.assertEqual(len(engine.query_cache), QUERY_CACHE_SIZE)
 
 
 if __name__ == "__main__":

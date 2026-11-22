@@ -24,22 +24,40 @@ class FaceApiTests(unittest.TestCase):
         self.engine.enroll.assert_not_called()
 
     def test_invalid_capture_does_not_expose_request_body(self):
-        frames = ["private-input"]
-        response = self.client.put(PROFILE_PATH, headers=self.headers, json={"frames": frames, "direction": "LEFT"})
+        frames = ["private-input", "second-private-input"]
+        response = self.client.put(PROFILE_PATH, headers=self.headers, json={"frames": frames})
         self.assertEqual(response.status_code, 400)
         self.assertEqual(response.json(), {"detail": "FACE_INVALID_CAPTURE"})
         self.engine.enroll.assert_not_called()
 
     def test_forwards_verified_shape_and_selected_account(self):
         self.engine.verify.return_value = False
-        frames = ["Zm9v", "YmFy"]
+        frames = ["Zm9v"]
         response = self.client.post(
             PROFILE_PATH + "/verify",
             headers=self.headers,
-            json={"frames": frames, "direction": "RIGHT"},
+            json={"frames": frames},
         )
         self.assertEqual(response.json(), {"matched": False})
-        self.engine.verify.assert_called_once_with(123, tuple(frames), "RIGHT")
+        self.engine.verify.assert_called_once_with(123, tuple(frames))
+
+    def test_enrollment_accepts_exactly_one_frame(self):
+        self.engine.enroll.return_value = {"enrolled": True, "updatedAt": "2026-11-22T00:00:00Z"}
+        response = self.client.put(PROFILE_PATH, headers=self.headers, json={"frames": ["Zm9v"]})
+        self.assertEqual(response.status_code, 200)
+        self.assertTrue(response.json()["enrolled"])
+        self.engine.enroll.assert_called_once_with(123, ("Zm9v",))
+
+    def test_rejects_empty_multiple_and_legacy_direction_payloads(self):
+        for payload in ({"frames": []}, {"frames": ["Zm9v", "YmFy"]},
+                        {"frames": ["Zm9v"], "direction": "LEFT"}, {"frames": [None]}):
+            for method, path in ((self.client.put, PROFILE_PATH), (self.client.post, PROFILE_PATH + "/verify")):
+                with self.subTest(payload=payload, path=path):
+                    response = method(path, headers=self.headers, json=payload)
+                    self.assertEqual(response.status_code, 400)
+                    self.assertEqual(response.json(), {"detail": "FACE_INVALID_CAPTURE"})
+        self.engine.enroll.assert_not_called()
+        self.engine.verify.assert_not_called()
 
     def test_oversized_body_is_rejected(self):
         response = self.client.put(

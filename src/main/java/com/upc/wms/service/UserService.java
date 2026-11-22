@@ -33,6 +33,9 @@ public interface UserService {
 
     SysUser updateUser(SysUser user);
 
+    /** Update only the signed-in user's editable contact fields. */
+    SysUser updateProfile(Long userId, String userName, String phone, String email);
+
     void disableUser(Long userId);
 
     void assignRole(Long userId, Long roleId);

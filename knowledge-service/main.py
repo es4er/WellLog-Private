@@ -4,7 +4,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Literal
 from urllib.parse import quote
 
-from fastapi import Depends, FastAPI, File, Form, Header, Request, UploadFile
+from fastapi import Depends, FastAPI, File, Form, Header, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, ConfigDict, Field
@@ -12,12 +12,14 @@ from starlette.exceptions import HTTPException
 
 from documents import validate_file
 from models import Models, Settings
+from knowledge_graph import KnowledgeGraph, Neo4jRepository
 from rag import KnowledgeEngine
-from storage import Identity, KnowledgeError, KnowledgeStore
+from storage import Identity, KnowledgeError, KnowledgeStore, ROLE_CODES
 
 
-Library = Literal["personal", "system"]
-SearchLibrary = Literal["personal", "system", "all"]
+Library = Literal["personal", "system", "role"]
+SearchLibrary = Literal["personal", "system", "role", "all"]
+RoleCode = Literal["ADMIN", "PMC", "WAREHOUSE", "QUALITY", "INVENTORY", "WORKER"]
 MAX_QUESTION_LENGTH = 1200
 MAX_HISTORY_TURNS = 8
 MAX_CHAT_BYTES = 80 * 1024
@@ -34,6 +36,7 @@ class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
     library: SearchLibrary = "all"
+    roleCode: RoleCode | None = None
     history: list[HistoryTurn] = Field(default_factory=list, max_length=MAX_HISTORY_TURNS)
 
 
@@ -64,19 +67,22 @@ class BoundedRequest:
         await self.app(scope, bounded_receive, send)
 
 
-def create_app(settings: Settings | None = None, models=None):
+def create_app(settings: Settings | None = None, models=None, graph_repository=None):
     settings = settings or Settings.from_env()
     store = KnowledgeStore(settings.db_path)
     engine = KnowledgeEngine(store, models or Models(settings))
+    graph = KnowledgeGraph(store, graph_repository if graph_repository is not None else Neo4jRepository.from_env())
 
     @asynccontextmanager
     async def lifespan(_app):
         store.initialize()
         engine.start()
+        graph.start()
         try:
             yield
         finally:
             engine.stop()
+            graph.stop()
 
     app = FastAPI(title="WellLog 私有资料服务", lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(BoundedRequest, max_file_bytes=settings.max_file_bytes)
@@ -85,12 +91,16 @@ def create_app(settings: Settings | None = None, models=None):
         key: Annotated[str, Header(alias="X-Knowledge-Key")] = "",
         user: Annotated[str, Header(alias="X-Knowledge-User")] = "",
         system_access: Annotated[str, Header(alias="X-Knowledge-System-Access")] = "",
+        role_codes: Annotated[str, Header(alias="X-Knowledge-Roles")] = "",
     ):
         if not secrets.compare_digest(key.encode(), settings.key.encode()):
             raise KnowledgeError(401, "服务凭据无效。")
         if not re.fullmatch(r"[a-zA-Z0-9_:-]{1,100}", user) or system_access not in {"read", "write", "none"}:
             raise KnowledgeError(401, "缺少有效的资料库访问身份。")
-        return Identity(user, system_access)
+        roles = tuple(dict.fromkeys(role_codes.split(","))) if role_codes else ()
+        if any(role not in ROLE_CODES for role in roles):
+            raise KnowledgeError(401, "资料库岗位身份无效。")
+        return Identity(user, system_access, roles)
 
     @app.exception_handler(KnowledgeError)
     async def handle_knowledge_error(_request: Request, cause: KnowledgeError):
@@ -111,19 +121,32 @@ def create_app(settings: Settings | None = None, models=None):
             "mode": settings.mode,
             "maxUploadBytes": settings.max_file_bytes,
             "maxQuestionLength": MAX_QUESTION_LENGTH,
+            "roleCodes": identity.roles,
+            "availableRoleCodes": ROLE_CODES if identity.is_admin else identity.roles,
+            "canManageRoleDocuments": identity.is_admin,
+            "graphEnabled": graph.repository is not None,
         }
 
-    @app.get("/documents")
-    def documents(library: SearchLibrary = "all", identity: Identity = Depends(authorized_identity)):
-        return store.list(identity, library)
+    @app.get("/graph")
+    def knowledge_graph(library: SearchLibrary = "all", roleCode: RoleCode | None = None,
+                        q: str = Query("", max_length=100),
+                        documentId: str | None = Query(None, pattern=r"^[0-9a-f]{32}$"),
+                        limit: int = Query(160, ge=20, le=300),
+                        identity: Identity = Depends(authorized_identity)):
+        return graph.view(identity, library, roleCode, q, documentId, limit)
 
-    def submit(identity, document_id, library, file):
+    @app.get("/documents")
+    def documents(library: SearchLibrary = "all", roleCode: RoleCode | None = None,
+                  identity: Identity = Depends(authorized_identity)):
+        return store.list(identity, library, roleCode)
+
+    def submit(identity, document_id, library, file, role_code=None):
         try:
             contents = file.file.read(settings.max_file_bytes + 1)
             if len(contents) > settings.max_file_bytes:
                 raise KnowledgeError(413, "文件超过大小限制，请拆分后上传。")
             filename, media_type = validate_file(file.filename, contents)
-            document = store.submit(identity, document_id, library, filename, media_type, contents)
+            document = store.submit(identity, document_id, library, filename, media_type, contents, role_code)
         finally:
             file.file.close()
         engine.enqueue()
@@ -133,9 +156,10 @@ def create_app(settings: Settings | None = None, models=None):
     def upload(
         file: Annotated[UploadFile, File()],
         library: Annotated[Library, Form()] = "personal",
+        roleCode: Annotated[RoleCode | None, Form()] = None,
         identity: Identity = Depends(authorized_identity),
     ):
-        return submit(identity, None, library, file)
+        return submit(identity, None, library, file, roleCode)
 
     @app.put("/documents/{document_id}", status_code=202)
     def replace(document_id: str, file: Annotated[UploadFile, File()],
@@ -175,6 +199,6 @@ def create_app(settings: Settings | None = None, models=None):
         question = payload.question.strip()
         if not question:
             raise KnowledgeError(400, "请输入要查询的问题。")
-        return engine.chat(identity, payload.library, question, payload.history)
+        return engine.chat(identity, payload.library, question, payload.history, payload.roleCode)
 
     return app

@@ -32,7 +32,7 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Slf4j
 public class FaceAuthController {
-    private static final int MAX_CAPTURE_BYTES = 1_350_000;
+    private static final int MAX_CAPTURE_BYTES = 680_000;
     private static final int MAX_BASE64_FRAME_LENGTH = 666_668;
     private static final int MAX_CREDENTIAL_BYTES = 4096;
     private final FaceAuthSettings settings;
@@ -68,9 +68,9 @@ public class FaceAuthController {
         String binding = loginBinding(account, user);
         state.limit("verify:" + binding, 6);
         try {
-            String direction = state.consume(capture.challengeId(), binding);
+            state.consume(capture.challengeId(), binding);
             validateFrames(capture.frames());
-            if (!enabled(user) || !engine.matches(user, capture.frames(), direction)) {
+            if (!enabled(user) || !engine.matches(user, capture.frames())) {
                 throw new BusinessException(400, "人脸核验未通过，请重试或使用密码登录");
             }
             LoginResponse login = users.loginWithVerifiedFace(user.getUserId());
@@ -111,9 +111,9 @@ public class FaceAuthController {
         if (!Boolean.TRUE.equals(capture.consent())) {
             throw new BusinessException(400, "请确认同意录入人脸特征");
         }
-        String direction = state.consume(capture.challengeId(), profileBinding(userId, session));
+        state.consume(capture.challengeId(), profileBinding(userId, session));
         validateFrames(capture.frames());
-        Profile profile = engine.enroll(user, capture.frames(), direction);
+        Profile profile = engine.enroll(user, capture.frames());
         audit(request, user, userId, "FACE_ENROLL", "FACE_PROFILE", "SUCCESS", "本人录入或更新人脸特征");
         return Result.success(profile);
     }
@@ -205,10 +205,10 @@ public class FaceAuthController {
     }
 
     private void validateFrames(List<String> frames) {
-        if (frames == null || frames.size() != 2
+        if (frames == null || frames.size() != 1
                 || frames.stream().anyMatch(frame -> frame == null || frame.isBlank()
                         || frame.length() > MAX_BASE64_FRAME_LENGTH)) {
-            throw new BusinessException(400, "请重新拍摄两张合规的人脸画面");
+            throw new BusinessException(400, "请拍摄一张清晰的正脸照片");
         }
     }
 

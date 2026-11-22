@@ -3,6 +3,7 @@
  * key 与 MENU_ROUTES / roles.visible 对齐
  */
 export const inventoryNavGroups = [
+  { title: '资料与知识', items: [{ key: '资料库', label: '资料库', icon: 'standard' }] },
   {
     title: '库存作业',
     items: [
@@ -14,9 +15,10 @@ export const inventoryNavGroups = [
     ]
   },
   {
-    title: '分析查询',
+    title: '数据分析',
     items: [
-      { key: '数据分析', label: '数据分析', icon: 'chart' }
+      { key: '数据分析', label: '库存分析', icon: 'chart' },
+      { key: '仓储运营大屏', label: '仓储运营大屏', icon: 'chart' }
     ]
   }
 ]

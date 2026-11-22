@@ -3,6 +3,7 @@
  * key 与 MENU_ROUTES / roles.visible 对齐
  */
 export const workerNavGroups = [
+  { title: '资料与知识', items: [{ key: '资料库', label: '资料库', icon: 'standard' }] },
   {
     title: '生产执行',
     items: [

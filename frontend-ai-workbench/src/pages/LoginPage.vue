@@ -125,7 +125,7 @@ async function submitFaceLogin(capture) {
         </form>
 
         <div v-else>
-          <p class="login-sub">输入已录入人脸的账号，按提示采集两张画面。</p>
+          <p class="login-sub">输入已录入人脸的账号，拍摄一张正脸照即可登录。</p>
           <label class="login-field">
             <span>账号</span>
             <input
@@ -141,9 +141,11 @@ async function submitFaceLogin(capture) {
             :disabled="!loginForm.username.trim()"
             :request-challenge="requestFaceChallenge"
             :verify="submitFaceLogin"
+            scanning
+            verify-label="拍摄正脸并登录"
             @state="facePhase = $event"
           />
-          <p class="face-login-hint">首次使用请先用密码登录，在侧栏账号区打开人脸设置。</p>
+          <p class="face-login-hint">首次使用请先用密码登录，点击右上角头像，在个人中心录入人脸。</p>
         </div>
       </div>
     </section>

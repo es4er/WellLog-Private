@@ -22,14 +22,17 @@ class FaceAuthStateTest {
         String binding = "profile:7:session-a";
         FaceAuthState.Challenge challenge = state.create(binding);
         String key = "wms:face:challenge:" + challenge.challengeId();
-        String stored = binding + ":" + challenge.direction();
+        String stored = binding + ":FRONT";
         verify(values).set(key, stored, Duration.ofSeconds(90));
         when(values.getAndDelete(key)).thenReturn(stored, (String) null);
-        assertEquals(challenge.direction(), state.consume(challenge.challengeId(), binding));
+        assertDoesNotThrow(() -> state.consume(challenge.challengeId(), binding));
         assertThrows(BusinessException.class, () -> state.consume(challenge.challengeId(), binding));
 
         when(values.getAndDelete(key)).thenReturn(stored);
         assertThrows(BusinessException.class, () -> state.consume(challenge.challengeId(), "login:user:7"));
         assertThrows(BusinessException.class, () -> state.consume(challenge.challengeId(), "profile:7:session-b"));
+
+        when(values.getAndDelete(key)).thenReturn(binding + ":LEFT");
+        assertThrows(BusinessException.class, () -> state.consume(challenge.challengeId(), binding));
     }
 }

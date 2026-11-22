@@ -1,6 +1,6 @@
 # 人脸认证服务
 
-该服务在本机 CPU 上运行 YuNet 人脸检测和 SFace 特征提取。它从正脸和转头两帧生成 128 维模板，并按已声明账号进行一对一余弦比对。嵌入式 Qdrant 向量库独立保存每个账号的当前模板和更新时间。采集帧仅在内存中处理。
+该服务在本机 CPU 上运行 YuNet 人脸检测和 SFace 特征提取。它从一张正脸照片生成 128 维模板，并按已声明账号进行一对一余弦比对。嵌入式 Qdrant 向量库独立保存每个账号的当前模板和更新时间。采集帧仅在内存中处理。已有模板沿用相同的特征模型，可继续使用。
 
 - YuNet 2023mar 权重使用 MIT 许可证。[OpenCV Zoo YuNet](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_detection_yunet)
 - SFace 2021dec 权重使用 Apache 2.0 许可证。[OpenCV Zoo SFace](https://github.com/opencv/opencv_zoo/tree/48b10fa505aeb51fbd127fc60a5c660040e823b7/models/face_recognition_sface)
@@ -39,4 +39,4 @@ Invoke-RestMethod http://127.0.0.1:8091/health
 .\.venv\Scripts\python.exe -m unittest discover -s tests
 ~~~
 
-转头挑战检查两帧中的脸部姿态变化和身份一致性。教学演示采用这项检查配合一次性挑战，屏幕或视频呈现攻击的检测能力尚未独立评估。人脸开关启用后仍可用原有账号密码方式登录。
+录入与登录均只接收一张正脸照片，保留图像大小、单人脸、脸部尺寸和正脸姿态检查，以及账号绑定、一次性凭证和请求限流。单张照片模式不进行转头或活体动作检测，登录页的扫描动画仅用于展示采集与识别状态。人脸开关启用后仍可用原有账号密码方式登录。

@@ -40,10 +40,22 @@ function fileForm(file) {
 
 export const knowledgeApi = {
   settings: (signal) => request('/settings', { signal }),
-  documents: (library, signal) => request('/documents?library=' + encodeURIComponent(library), { signal }),
-  upload(file, library) {
+  graph({ library = 'all', roleCode, q, documentId, limit = 160 } = {}, signal) {
+    const query = new URLSearchParams({ library, limit: String(limit) })
+    if (roleCode) query.set('roleCode', roleCode)
+    if (q) query.set('q', q)
+    if (documentId) query.set('documentId', documentId)
+    return request('/graph?' + query, { signal })
+  },
+  documents(library, signal, roleCode) {
+    const query = new URLSearchParams({ library })
+    if (roleCode) query.set('roleCode', roleCode)
+    return request('/documents?' + query, { signal })
+  },
+  upload(file, library, roleCode) {
     const body = fileForm(file)
     body.append('library', library)
+    if (library === 'role' && roleCode) body.append('roleCode', roleCode)
     return request('/documents', { method: 'POST', body })
   },
   replace: (id, file) => request(documentPath(id), { method: 'PUT', body: fileForm(file) }),

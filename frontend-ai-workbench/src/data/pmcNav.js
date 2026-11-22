@@ -3,6 +3,7 @@
  * key 与 MENU_ROUTES / roles.visible 对齐；label 为侧栏展示名
  */
 export const pmcNavGroups = [
+  { title: '资料与知识', items: [{ key: '资料库', label: '资料库', icon: 'standard' }] },
   {
     title: '计划管理',
     items: [
@@ -11,8 +12,10 @@ export const pmcNavGroups = [
     ]
   },
   {
-    title: '数据查询',
-    items: [{ key: '数据分析', label: '数据分析', icon: 'chart' }]
+    title: '数据分析',
+    items: [
+      { key: '数据分析', label: '计划分析', icon: 'chart' }
+    ]
   }
 ]
 

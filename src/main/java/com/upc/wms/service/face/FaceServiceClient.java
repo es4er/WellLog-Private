@@ -39,14 +39,14 @@ public class FaceServiceClient {
         return exchange(() -> client.get().uri(PROFILE_PATH, profileId(user)).retrieve().body(Profile.class));
     }
 
-    public Profile enroll(SysUser user, List<String> frames, String direction) {
+    public Profile enroll(SysUser user, List<String> frames) {
         return exchange(() -> client.put().uri(PROFILE_PATH, profileId(user))
-                .body(new Capture(frames, direction)).retrieve().body(Profile.class));
+                .body(new Capture(frames)).retrieve().body(Profile.class));
     }
 
-    public boolean matches(SysUser user, List<String> frames, String direction) {
+    public boolean matches(SysUser user, List<String> frames) {
         return exchange(() -> client.post().uri(PROFILE_PATH + "/verify", profileId(user))
-                .body(new Capture(frames, direction)).retrieve().body(Match.class)).matched();
+                .body(new Capture(frames)).retrieve().body(Match.class)).matched();
     }
 
     public void delete(SysUser user) {
@@ -84,9 +84,7 @@ public class FaceServiceClient {
                 case "FACE_NOT_FOUND" -> "未检测到人脸，请正对摄像头";
                 case "FACE_MULTIPLE_FACES" -> "画面中只能有一张人脸";
                 case "FACE_TOO_SMALL" -> "请靠近摄像头";
-                case "FACE_CENTER_REQUIRED" -> "请正对摄像头拍摄第一帧";
-                case "FACE_TURN_REQUIRED" -> "请按照提示转头后拍摄第二帧";
-                case "FACE_INCONSISTENT" -> "两次采集需为同一人，请重新拍摄";
+                case "FACE_CENTER_REQUIRED" -> "请正对摄像头拍摄正脸照片";
                 default -> "采集图像无效，请重新拍摄";
             };
         } catch (IOException e) {
@@ -98,7 +96,7 @@ public class FaceServiceClient {
         return new BusinessException(503, "人脸识别服务暂不可用，请稍后重试或使用密码登录");
     }
 
-    private record Capture(List<String> frames, String direction) {}
+    private record Capture(List<String> frames) {}
 
     private record Match(boolean matched) {}
 

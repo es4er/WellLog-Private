@@ -146,7 +146,7 @@ onMounted(loadProfile)
 
       <div class="face-panel">
         <h2>{{ profile.enrolled ? '重录人脸' : '录入人脸' }}</h2>
-        <p class="panel-description">输入当前密码并确认同意后，开启摄像头完成两步采集。</p>
+        <p class="panel-description">输入当前密码并确认同意后，开启摄像头拍摄一张正脸照。</p>
         <FaceCamera
           :disabled="!password || !consent || deleting"
           :request-challenge="requestEnrollment"

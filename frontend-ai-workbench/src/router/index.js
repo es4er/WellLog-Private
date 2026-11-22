@@ -19,7 +19,13 @@ const router = createRouter({
         {
           path: 'account/face',
           name: 'account-face',
-          component: () => import('../pages/AccountFacePage.vue')
+          redirect: { name: 'account-profile', query: { tab: 'face' } }
+        },
+        {
+          path: 'account/profile',
+          name: 'account-profile',
+          component: () => import('../pages/AccountProfilePage.vue'),
+          meta: { title: '个人中心' }
         },
         {
           path: 'knowledge',
@@ -145,6 +151,12 @@ const router = createRouter({
           path: 'analytics',
           name: 'analytics',
           component: () => import('../pages/AnalyticsPage.vue')
+        },
+        {
+          path: 'operations-screen',
+          name: 'operations-screen',
+          component: () => import('../pages/OperationsScreenPage.vue'),
+          meta: { inventoryOnly: true }
         },
         {
           path: 'worker-today',
@@ -280,12 +292,15 @@ const router = createRouter({
 })
 
 router.beforeEach((to) => {
-  const { authed } = useSession()
+  const { authed, canAccessOperationsScreen } = useSession()
   if (to.meta.requiresAuth && !authed.value) {
     return { name: 'login' }
   }
   if (to.meta.guest && authed.value) {
     return { name: 'workbench' }
+  }
+  if (to.meta.inventoryOnly && !canAccessOperationsScreen(to.query.demoRole)) {
+    return { name: 'workbench', replace: true }
   }
   return true
 })

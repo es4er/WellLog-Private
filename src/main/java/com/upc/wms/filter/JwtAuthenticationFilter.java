@@ -54,6 +54,12 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             return true;
         }
         String requestPath = request.getRequestURI().substring(request.getContextPath().length());
+        // Browsers authenticate this WebSocket in its first message. Its handler
+        // sends no business data until JWT, session and role checks have passed.
+        if ("/ws/operations-screen".equals(requestPath)
+                && "websocket".equalsIgnoreCase(request.getHeader("Upgrade"))) {
+            return true;
+        }
         for (String exclude : EXCLUDE_PATHS) {
             if (requestPath.matches(exclude.replace("/**", ".*"))) {
                 return true;

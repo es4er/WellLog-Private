@@ -235,6 +235,24 @@ public class UserServiceImpl implements UserService {
         return maskPassword(sysUserMapper.selectById(user.getUserId()));
     }
 
+    @Override
+    @Transactional
+    public SysUser updateProfile(Long userId, String userName, String phone, String email) {
+        int changed = sysUserMapper.update(null, new LambdaUpdateWrapper<SysUser>()
+                .eq(SysUser::getUserId, userId)
+                .eq(SysUser::getUserStatus, "ENABLED")
+                .eq(SysUser::getDeletedFlag, 0)
+                .set(SysUser::getUserName, userName)
+                .set(SysUser::getPhone, phone)
+                .set(SysUser::getEmail, email)
+                .set(SysUser::getUpdatedAt, LocalDateTime.now())
+                .setSql("version = version + 1"));
+        if (changed != 1) {
+            throw new BusinessException(403, "当前账号不可用，请重新登录");
+        }
+        return getUserById(userId);
+    }
+
     /**
      * 禁用用户（逻辑删除）。
      * 不物理删除用户及其关联，数据库中的记录保留用于审计。

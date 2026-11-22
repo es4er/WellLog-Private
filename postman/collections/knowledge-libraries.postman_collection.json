@@ -1,0 +1,519 @@
+{
+  "info": {
+    "name": "WellLog 角色资料库权限",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Local regression contract for public, role-scoped and personal knowledge documents. Tokens and disposable document identifiers come from a local environment; no credentials are committed."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{stockToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8088"
+    }
+  ],
+  "item": [
+    {
+      "name": "Inventory role metadata",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/settings"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const r=pm.response.json();",
+              "pm.test('Only inventory role is available',()=>pm.expect(r.availableRoleCodes).to.deep.equal(['INVENTORY']));",
+              "pm.test('Shared documents are read only',()=>{pm.expect(r.systemAccess).to.equal('read');pm.expect(r.canManageRoleDocuments).to.equal(false);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Administrator role management",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/settings",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const r=pm.response.json();",
+              "pm.test('Admin can manage all six roles',()=>{pm.expect(r.availableRoleCodes).to.have.length(6);pm.expect(r.canManageRoleDocuments).to.equal(true);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Browser role headers are ignored",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/settings",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{warehouseToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "X-Knowledge-Roles",
+            "value": "ADMIN,INVENTORY"
+          },
+          {
+            "key": "X-Knowledge-System-Access",
+            "value": "write"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const r=pm.response.json();",
+              "pm.test('Database warehouse identity wins over forged headers',()=>{pm.expect(r.roleCodes).to.deep.equal(['WAREHOUSE']);pm.expect(r.canManageRoleDocuments).to.equal(false);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Public documents are shared",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents?library=system",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{warehouseToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const ids=pm.response.json().map(d=>d.id);",
+              "pm.test('Common document is visible',()=>pm.expect(ids).to.include(pm.environment.get('commonDoc')));",
+              "pm.test('Job and personal files are not public',()=>{pm.expect(ids).not.to.include(pm.environment.get('inventoryDoc'));pm.expect(ids).not.to.include(pm.environment.get('stockPrivate'));});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Inventory documents match role",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents?library=role&roleCode=INVENTORY"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const ids=pm.response.json().map(d=>d.id);",
+              "pm.test('Inventory file visible and warehouse file excluded',()=>{pm.expect(ids).to.include(pm.environment.get('inventoryDoc'));pm.expect(ids).not.to.include(pm.environment.get('warehouseDoc'));});",
+              "pm.test('Documents identify the actual job category',()=>pm.expect(pm.response.json().every(d=>d.library==='role'&&d.roleCode==='INVENTORY')).to.equal(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Warehouse documents match role",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents?library=role&roleCode=WAREHOUSE",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{warehouseToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const ids=pm.response.json().map(d=>d.id);",
+              "pm.test('Warehouse file visible and inventory file excluded',()=>{pm.expect(ids).to.include(pm.environment.get('warehouseDoc'));pm.expect(ids).not.to.include(pm.environment.get('inventoryDoc'));});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "All authorized scopes stay bounded",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents?library=all&roleCode=INVENTORY"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const ids=pm.response.json().map(d=>d.id);",
+              "pm.test('Public, own job and own personal files are visible',()=>{for(const key of ['commonDoc','inventoryDoc','stockPrivate'])pm.expect(ids).to.include(pm.environment.get(key));});",
+              "pm.test('Other job and other personal files stay excluded',()=>{for(const key of ['warehouseDoc','warehousePrivate'])pm.expect(ids).not.to.include(pm.environment.get(key));});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cross role listing denied",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents?library=role&roleCode=INVENTORY",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{warehouseToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Access denied',()=>pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Cross role download hidden",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents/{{inventoryDoc}}/download",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{warehouseToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Other account document stays private',()=>pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Administrator cannot read another personal file",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents/{{stockPrivate}}/download",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Other account document stays private',()=>pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Personal files are isolated across accounts",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents/{{stockPrivate}}/download",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{warehouseToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Other account document stays private',()=>pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Job readers cannot delete shared files",
+      "request": {
+        "method": "DELETE",
+        "url": "{{baseUrl}}/api/knowledge/documents/{{inventoryDoc}}"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Access denied',()=>pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Knowledge questions enforce job scope",
+      "request": {
+        "method": "POST",
+        "url": "{{baseUrl}}/api/knowledge/chat",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{warehouseToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "body": {
+          "mode": "raw",
+          "raw": "{\"question\":\"岗位权限验证\",\"library\":\"role\",\"roleCode\":\"INVENTORY\"}",
+          "options": {
+            "raw": {
+              "language": "json"
+            }
+          }
+        },
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Access denied',()=>pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Administrator can select a managed role",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents?library=role&roleCode=WAREHOUSE",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "const ids=pm.response.json().map(d=>d.id);",
+              "pm.test('Admin sees the selected role documents',()=>pm.expect(ids).to.include(pm.environment.get('warehouseDoc')));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "PMC role metadata",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/settings",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{pmcToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Actual PMC role is preserved',()=>pm.expect(pm.response.json().availableRoleCodes).to.deep.equal(['PMC']));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Quality role metadata",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/settings",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{qualityToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Actual Quality role is preserved',()=>pm.expect(pm.response.json().availableRoleCodes).to.deep.equal(['QUALITY']));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Worker role metadata",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/settings",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{workerToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Actual Worker role is preserved',()=>pm.expect(pm.response.json().availableRoleCodes).to.deep.equal(['WORKER']));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Anonymous library access rejected",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/settings",
+        "auth": {
+          "type": "noauth"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Anonymous login required',()=>pm.expect(pm.response.json().code).to.equal(702));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -29,11 +29,14 @@ import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.net.http.HttpClient;
+import java.net.URI;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.HexFormat;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 
@@ -43,11 +46,13 @@ public class KnowledgeController {
     private static final int MAX_FILE_BYTES = 10 * 1024 * 1024;
     private static final int MAX_CHAT_BYTES = 80 * 1024;
     private static final int MAX_JSON_RESPONSE_BYTES = 1024 * 1024;
-    private static final Set<String> LIBRARIES = Set.of("personal", "system", "all");
+    private static final Set<String> LIBRARIES = Set.of("personal", "system", "role", "all");
+    private static final List<String> ROLE_CODES = List.of("ADMIN", "PMC", "WAREHOUSE", "QUALITY", "INVENTORY", "WORKER");
 
     private final UserService users;
     private final RestClient service;
     private final String serviceKey;
+    private final String serviceUrl;
 
     public KnowledgeController(
             UserService users,
@@ -55,6 +60,7 @@ public class KnowledgeController {
             @Value("${KNOWLEDGE_SERVICE_KEY:}") String serviceKey) {
         this.users = users;
         this.serviceKey = serviceKey;
+        this.serviceUrl = serviceUrl.replaceFirst("/+$", "");
         HttpClient transport = HttpClient.newBuilder()
                 .version(HttpClient.Version.HTTP_1_1)
                 .connectTimeout(Duration.ofSeconds(4))
@@ -72,19 +78,45 @@ public class KnowledgeController {
 
     @GetMapping("/documents")
     public ResponseEntity<byte[]> documents(@RequestAttribute("userId") Long userId,
-            @RequestParam(defaultValue = "all") String library) {
-        return forward(userId, HttpMethod.GET, "/documents?library=" + validateLibrary(library), null, null, false);
+            @RequestParam(defaultValue = "all") String library,
+            @RequestParam(required = false) String roleCode) {
+        String roleQuery = roleCode == null || roleCode.isBlank() ? "" : "&roleCode=" + validateRoleCode(roleCode);
+        return forward(userId, HttpMethod.GET, "/documents?library=" + validateLibrary(library) + roleQuery, null, null, false);
+    }
+
+    @GetMapping("/graph")
+    public ResponseEntity<byte[]> graph(@RequestAttribute("userId") Long userId,
+            @RequestParam(defaultValue = "all") String library,
+            @RequestParam(required = false) String roleCode,
+            @RequestParam(defaultValue = "") String q,
+            @RequestParam(required = false) String documentId,
+            @RequestParam(defaultValue = "160") int limit) {
+        if (q.length() > 100 || limit < 20 || limit > 300) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "图谱搜索条件或展示数量无效。");
+        }
+        StringBuilder path = new StringBuilder("/graph?library=").append(validateLibrary(library))
+                .append("&limit=").append(limit).append("&q=").append(URLEncoder.encode(q, StandardCharsets.UTF_8));
+        if (roleCode != null && !roleCode.isBlank()) path.append("&roleCode=").append(validateRoleCode(roleCode));
+        if (documentId != null && !documentId.isBlank()) {
+            documentPath(documentId);
+            path.append("&documentId=").append(documentId);
+        }
+        return forward(userId, HttpMethod.GET, path.toString(), null, null, false);
     }
 
     @PostMapping(path = "/documents", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<byte[]> upload(@RequestAttribute("userId") Long userId,
             @RequestParam("file") MultipartFile file,
-            @RequestParam(defaultValue = "personal") String library) {
+            @RequestParam(defaultValue = "personal") String library,
+            @RequestParam(required = false) String roleCode) {
         if ("all".equals(validateLibrary(library))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择具体的上传资料库。");
         }
         MultipartBodyBuilder body = filePart(file);
         body.part("library", library);
+        if ("role".equals(library)) {
+            body.part("roleCode", validateRoleCode(roleCode));
+        }
         return forward(userId, HttpMethod.POST, "/documents", MediaType.MULTIPART_FORM_DATA, body.build(), false);
     }
 
@@ -135,10 +167,12 @@ public class KnowledgeController {
             throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, "资料服务尚未配置。");
         }
         // The caller can select a library. Only the authenticated WMS identity determines access.
-        String systemAccess = users.hasRole(userId, "ADMIN") ? "write" : "read";
-        RestClient.RequestBodySpec upstream = service.method(method).uri(path)
+        List<String> actualRoles = ROLE_CODES.stream().filter(role -> users.hasRole(userId, role)).toList();
+        String systemAccess = actualRoles.contains("ADMIN") ? "write" : "read";
+        RestClient.RequestBodySpec upstream = service.method(method).uri(URI.create(serviceUrl + path))
                 .header("X-Knowledge-Key", serviceKey)
                 .header("X-Knowledge-User", ownerKey(user))
+                .header("X-Knowledge-Roles", String.join(",", actualRoles))
                 .header("X-Knowledge-System-Access", systemAccess);
         if (body != null) {
             upstream.contentType(contentType).body(body);
@@ -204,6 +238,13 @@ public class KnowledgeController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "资料库范围无效。");
         }
         return name;
+    }
+
+    private String validateRoleCode(String roleCode) {
+        if (roleCode == null || !ROLE_CODES.contains(roleCode)) {
+            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择有效的资料所属岗位。");
+        }
+        return roleCode;
     }
 
     private String ownerKey(SysUser user) {

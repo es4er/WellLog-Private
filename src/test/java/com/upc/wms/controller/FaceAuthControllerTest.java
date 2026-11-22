@@ -30,8 +30,8 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 class FaceAuthControllerTest {
     private static final String CHALLENGE = "498090b4-5741-4982-9493-96f17ed4a076";
-    private static final String FRAME_ARRAY = "[\"firstFrame\",\"secondFrame\"]";
-    private static final List<String> FRAMES = List.of("firstFrame", "secondFrame");
+    private static final String FRAME_ARRAY = "[\"frontFrame\"]";
+    private static final List<String> FRAMES = List.of("frontFrame");
 
     private final FaceAuthState state = mock(FaceAuthState.class);
     private final FaceServiceClient engine = mock(FaceServiceClient.class);
@@ -66,14 +66,14 @@ class FaceAuthControllerTest {
 
     @Test
     void faceLoginReturnsExistingLoginShapeAndActivatesSessionOnlyForMatchedAccount() throws Exception {
-        when(state.create("login:user:7")).thenReturn(new Challenge(CHALLENGE, "RIGHT", 90));
+        when(state.create("login:user:7")).thenReturn(new Challenge(CHALLENGE, 90));
         mvc.perform(post("/user/face/login/challenge").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"userCode\":\"DEMO\"}"))
                 .andExpect(jsonPath("$.code").value(200))
-                .andExpect(jsonPath("$.data.direction").value("RIGHT"));
+                .andExpect(jsonPath("$.data.expiresIn").value(90))
+                .andExpect(jsonPath("$.data.direction").doesNotExist());
 
-        when(state.consume(CHALLENGE, "login:user:7")).thenReturn("RIGHT");
-        when(engine.matches(argThat(user -> user.getUserId().equals(7L)), eq(FRAMES), eq("RIGHT"))).thenReturn(true);
+        when(engine.matches(argThat(user -> user.getUserId().equals(7L)), eq(FRAMES))).thenReturn(true);
         LoginResponse login = new LoginResponse();
         login.setToken(jwt.generateFaceToken(7L, "Demo"));
         login.setPrimaryRoleCode("WAREHOUSE");
@@ -83,11 +83,11 @@ class FaceAuthControllerTest {
                 .andExpect(jsonPath("$.data.token").value(login.getToken()))
                 .andExpect(jsonPath("$.data.primaryRoleCode").value("WAREHOUSE"));
         verify(sessions).activateFaceSession(login.getToken());
+        verify(state).consume(CHALLENGE, "login:user:7");
     }
 
     @Test
     void mismatchNeverIssuesSession() throws Exception {
-        when(state.consume(CHALLENGE, "login:user:7")).thenReturn("RIGHT");
         mvc.perform(post("/user/face/login").contentType(MediaType.APPLICATION_JSON).content(loginCapture()))
                 .andExpect(jsonPath("$.code").value(400))
                 .andExpect(jsonPath("$.data").doesNotExist());
@@ -98,19 +98,19 @@ class FaceAuthControllerTest {
     @Test
     void enrollmentRequiresPasswordAndBindsCaptureToTheAuthenticatedSession() throws Exception {
         String binding = "profile:7:password-session";
-        when(state.create(binding)).thenReturn(new Challenge(CHALLENGE, "LEFT", 90));
+        when(state.create(binding)).thenReturn(new Challenge(CHALLENGE, 90));
         mvc.perform(post("/user/face/profile/challenge").header("Authorization", "Bearer " + passwordToken)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"demo\"}"))
                 .andExpect(jsonPath("$.data.challengeId").value(CHALLENGE));
         verify(users).confirmPassword(7L, "demo");
 
-        when(state.consume(CHALLENGE, binding)).thenReturn("LEFT");
-        when(engine.enroll(argThat(user -> user.getUserId().equals(7L)), eq(FRAMES), eq("LEFT"))).thenReturn(new Profile(true, "2026-01-01T10:00:00Z"));
+        when(engine.enroll(argThat(user -> user.getUserId().equals(7L)), eq(FRAMES))).thenReturn(new Profile(true, "2026-01-01T10:00:00Z"));
         mvc.perform(put("/user/face/profile").header("Authorization", "Bearer " + passwordToken)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"challengeId\":\"" + CHALLENGE + "\",\"consent\":true,\"frames\":" + FRAME_ARRAY + "}"))
                 .andExpect(jsonPath("$.code").value(200))
                 .andExpect(jsonPath("$.data.enrolled").value(true));
+        verify(state).consume(CHALLENGE, binding);
 
         mvc.perform(delete("/user/face/profile").header("Authorization", "Bearer " + passwordToken)
                         .contentType(MediaType.APPLICATION_JSON).content("{\"password\":\"demo\"}"))
@@ -143,5 +143,23 @@ class FaceAuthControllerTest {
 
     private String loginCapture() {
         return "{\"userCode\":\"DEMO\",\"challengeId\":\"" + CHALLENGE + "\",\"frames\":" + FRAME_ARRAY + "}";
+    }
+
+    @Test
+    void loginAndEnrollmentRejectMissingBlankMultipleOrOversizedFrames() throws Exception {
+        for (String frames : List.of("null", "[]", "[\"\"]", "[null]", "[\"front\",\"turn\"]",
+                "[\"" + "a".repeat(666_669) + "\"]")) {
+            String capture = "{\"challengeId\":\"" + CHALLENGE + "\",\"frames\":" + frames;
+            mvc.perform(post("/user/face/login").contentType(MediaType.APPLICATION_JSON)
+                            .content(capture + ",\"userCode\":\"DEMO\"}"))
+                    .andExpect(jsonPath("$.code").value(400))
+                    .andExpect(jsonPath("$.message").value("请拍摄一张清晰的正脸照片"));
+            mvc.perform(put("/user/face/profile").header("Authorization", "Bearer " + passwordToken)
+                            .contentType(MediaType.APPLICATION_JSON).content(capture + ",\"consent\":true}"))
+                    .andExpect(jsonPath("$.code").value(400))
+                    .andExpect(jsonPath("$.message").value("请拍摄一张清晰的正脸照片"));
+        }
+        verifyNoInteractions(engine);
+        verify(users, never()).loginWithVerifiedFace(any());
     }
 }

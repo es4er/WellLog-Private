@@ -1,0 +1,193 @@
+{
+  "info": {
+    "name": "WellLog 库存管理员三类资料内容验收",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
+    "description": "Read-only local acceptance for the thirty requested documents; credentials are supplied only via an ignored temporary environment."
+  },
+  "auth": {
+    "type": "bearer",
+    "bearer": [
+      {
+        "key": "token",
+        "value": "{{adminToken}}",
+        "type": "string"
+      }
+    ]
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8088"
+    }
+  ],
+  "item": [
+    {
+      "name": "Public: ten indexed documents",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents?library=system&roleCode=INVENTORY"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const docs=pm.response.json();",
+              "const expected=[\"公共01_系统导航与岗位职责说明.md\",\"公共02_仓储单据与数据口径说明.md\",\"公共03_物料编码、批次与计量单位核对指南.md\",\"公共04_收货、质检与入库协同参考指南.md\",\"公共05_领料、出库与备料区交接参考指南.md\",\"公共06_库位地图与状态标识阅读指南.md\",\"公共07_仓储异常登记与跨岗位沟通指南.md\",\"公共08_三类资料库与引用问答使用指南.md\",\"公共09_登录、岗位身份与资料访问范围说明.md\",\"公共10_仓储运营大屏指标与统计周期解读.md\"];",
+              "pm.test('Exactly ten expected files',()=>pm.expect(docs.map(d=>d.fileName).sort()).to.eql(expected.sort()));",
+              "pm.test('All files have their indexed latest version',()=>pm.expect(docs.every(d=>d.status==='ready'&&d.activeVersion===d.latestVersion)).to.eql(true));",
+              "pm.test('Correct access scope',()=>pm.expect(docs.every(d=>d.library===\"system\")).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Public: grounded answer with citations",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/knowledge/chat",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"library\":\"system\",\"roleCode\":\"INVENTORY\",\"question\":\"大屏库位占用率的计算公式是什么？\",\"history\":[]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const result=pm.response.json();",
+              "pm.test('Answered from local knowledge',()=>{pm.expect(result.status).to.eql('answered');pm.expect(result.mode).to.eql('local');});",
+              "const allowed=[\"f10c3730063d474f8d1ca748e093668f\",\"20b87fc2cc4744f692b9a319ab4fa906\",\"1f8fbc559ed64aacbf46e863fd453377\",\"2e68d8fbb038453e94e6a3c41c767a9b\",\"99eb49336a47487ba69ff4d7c03a0d73\",\"2c3224f07fb043f1a67a2d2ba848a084\",\"8579053e77df4aab84e9fe8085c7e80b\",\"ab1da51b620d42738ddc4693138491b0\",\"851238382a0f47b3abe011aa3bc67731\",\"9b984c0b795e4d79b55fd0892cba407e\"];",
+              "pm.test('Citations stay in requested scope',()=>{pm.expect(result.citations.length).to.be.above(0);pm.expect(result.citations.every(c=>allowed.includes(c.documentId))).to.eql(true);});",
+              "pm.test('Answer contains expected evidence',()=>{for(const term of [\"库位\",\"100\"])pm.expect(result.answer).to.include(term);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Inventory role: ten indexed documents",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents?library=role&roleCode=INVENTORY"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const docs=pm.response.json();",
+              "const expected=[\"库存01_库存余额与可用库存核对指南.md\",\"库存02_盘点任务准备与范围确认指南.md\",\"库存03_现场盘点与复盘记录指南.md\",\"库存04_盘点差异分析与证据整理指南.md\",\"库存05_库存调整单创建与结果复核指南.md\",\"库存06_安全库存预警与补货评估指南.md\",\"库存07_冻结库存排查与解冻条件核对指南.md\",\"库存08_批次追溯与库存流水核对指南.md\",\"库存09_库位占用与异常库存排查指南.md\",\"库存10_库存管理员日常巡检与周期复盘指南.md\"];",
+              "pm.test('Exactly ten expected files',()=>pm.expect(docs.map(d=>d.fileName).sort()).to.eql(expected.sort()));",
+              "pm.test('All files have their indexed latest version',()=>pm.expect(docs.every(d=>d.status==='ready'&&d.activeVersion===d.latestVersion)).to.eql(true));",
+              "pm.test('Correct access scope',()=>pm.expect(docs.every(d=>d.library===\"role\"&&d.roleCode==='INVENTORY')).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Inventory role: grounded answer with citations",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/knowledge/chat",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"library\":\"role\",\"roleCode\":\"INVENTORY\",\"question\":\"盘点差异分析需要核对哪些证据？\",\"history\":[]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const result=pm.response.json();",
+              "pm.test('Answered from local knowledge',()=>{pm.expect(result.status).to.eql('answered');pm.expect(result.mode).to.eql('local');});",
+              "const allowed=[\"3b2f5bf1a2fc476db9e31e6bf4fbbf70\",\"dcfef05deab94e56aae65b42c94ac6e0\",\"840630a7db454d9c88e664af3bd1054a\",\"ed3553bfbc3f43a6a532b189dab3f1d6\",\"9f71cb0460184d7dad9cb05528df872d\",\"2e59b950245847beb34b4c7aab09e439\",\"96ae673585dc4d2f85400c31e7127f7d\",\"d8aa579a5a7241069e0e072977bb1b29\",\"6cdac0c86c3a48b0ac737ea307567e9c\",\"39ce91c3ba42475cb2f18b52814d5275\"];",
+              "pm.test('Citations stay in requested scope',()=>{pm.expect(result.citations.length).to.be.above(0);pm.expect(result.citations.every(c=>allowed.includes(c.documentId))).to.eql(true);});",
+              "pm.test('Answer contains expected evidence',()=>{for(const term of [\"盘点\",\"流水\"])pm.expect(result.answer).to.include(term);});"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin personal: ten indexed documents",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents?library=personal&roleCode=INVENTORY"
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const docs=pm.response.json();",
+              "const expected=[\"个人01_每日库存巡检记录.md\",\"个人02_历史盘点准备核对记录.md\",\"个人03_历史盘点差异复盘记录.md\",\"个人04_安全库存预警跟踪记录.md\",\"个人05_冻结库存原因核查记录.md\",\"个人06_法兰连接盘批次追溯记录.md\",\"个人07_停用库位库存排查记录.md\",\"个人08_跨岗位协同事项分析记录.md\",\"个人09_大屏指标问答引用核对记录.md\",\"个人10_库存资料建设与周期复盘记录.md\"];",
+              "pm.test('Exactly ten expected files',()=>pm.expect(docs.map(d=>d.fileName).sort()).to.eql(expected.sort()));",
+              "pm.test('All files have their indexed latest version',()=>pm.expect(docs.every(d=>d.status==='ready'&&d.activeVersion===d.latestVersion)).to.eql(true));",
+              "pm.test('Correct access scope',()=>pm.expect(docs.every(d=>d.library===\"personal\")).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Admin personal: grounded answer with citations",
+      "request": {
+        "method": "POST",
+        "header": [
+          {
+            "key": "Content-Type",
+            "value": "application/json"
+          }
+        ],
+        "url": "{{baseUrl}}/api/knowledge/chat",
+        "body": {
+          "mode": "raw",
+          "raw": "{\"library\":\"personal\",\"roleCode\":\"INVENTORY\",\"question\":\"这份冻结库存记录的冻结原因和冻结数量是什么？\",\"history\":[]}"
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const result=pm.response.json();",
+              "pm.test('Answered from local knowledge',()=>{pm.expect(result.status).to.eql('answered');pm.expect(result.mode).to.eql('local');});",
+              "const allowed=[\"a4576979ddc842b2be5a76b8094fb8a4\",\"e79c009762bb4332a61cd7c1ebacfd30\",\"fad6cad118394575b49a0788e0cacb91\",\"633e6f0e0d0c4113b6e3cc35d9e82e0f\",\"5f44edf729be4327bb63d89aa85e8f23\",\"f153882dafa24b0590b908445342c65e\",\"2766d815f5ec463089dee4bff4eada43\",\"ed1c40e519ac48c69c9a0bf1fee8858a\",\"72155ec75cdd4bc28144942900744548\",\"29d95528227147be993a917821013b7f\"];",
+              "pm.test('Citations stay in requested scope',()=>{pm.expect(result.citations.length).to.be.above(0);pm.expect(result.citations.every(c=>allowed.includes(c.documentId))).to.eql(true);});",
+              "pm.test('Answer contains expected evidence',()=>{for(const term of [\"质检不合格\",\"2\"])pm.expect(result.answer).to.include(term);});"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

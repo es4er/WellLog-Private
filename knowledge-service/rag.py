@@ -1,8 +1,10 @@
+import hashlib
 import heapq
 import logging
 import re
 import threading
 import time
+from collections import OrderedDict
 
 from documents import DocumentError, extract_chunks
 from models import REFUSAL, ModelError, pack_vector, verified_response
@@ -15,6 +17,8 @@ MIN_SEMANTIC_SCORE = 0.48
 MIN_LEXICAL_COVERAGE = 0.38
 INDEX_BATCH_SIZE = 12
 MAX_INDEX_ATTEMPTS = 3
+QUERY_CACHE_SIZE = 128
+QUERY_CACHE_TTL = 600
 
 FOLLOW_UP = re.compile(r"^(它|他|其|该|这个|这条|那它|那这个|那[么些个]|上面|还有呢|然后呢)|\b(it|its|that|those|them)\b", re.I)
 QUESTION_TERMS = re.compile(r"[\u3400-\u9fff]+|[a-z0-9]+", re.I)
@@ -51,6 +55,8 @@ class KnowledgeEngine:
         self.wake = threading.Event()
         self.stopping = threading.Event()
         self.thread = None
+        self.query_cache = OrderedDict()
+        self.query_cache_lock = threading.Lock()
 
     def start(self):
         self.thread = threading.Thread(target=self.work, name="knowledge-index", daemon=True)
@@ -66,6 +72,12 @@ class KnowledgeEngine:
         self.wake.set()
 
     def work(self):
+        warmup = getattr(self.models, "warmup", None)
+        if warmup is not None:
+            try:
+                warmup()
+            except ModelError:
+                LOGGER.warning("Model warmup unavailable; normal requests will retry loading models.")
         while not self.stopping.is_set():
             try:
                 job = self.store.claim(time.time())
@@ -98,16 +110,36 @@ class KnowledgeEngine:
             LOGGER.error("Unable to build a knowledge index.")
             self.store.fail(job, "索引构建失败，请重试。")
 
-    def search(self, identity, library, query):
-        model = self.models.settings.embedding_model
-        if not self.store.has_candidates(identity, library, model):
-            return []
+    def query_vector(self, identity, query):
+        # Only cache the question vector. Permissions and current document versions
+        # are queried on every request; no answer or source content is cached here.
+        key = (identity.user, self.models.settings.embedding_model, hashlib.sha256(query.encode()).digest())
+        with self.query_cache_lock:
+            cached = self.query_cache.get(key)
+            if cached is not None:
+                expires_at, vector = cached
+                if time.monotonic() < expires_at:
+                    self.query_cache.move_to_end(key)
+                    return vector
+                del self.query_cache[key]
         embedding, = self.models.embed([query])
-        query_vector = pack_vector(embedding)
+        vector = pack_vector(embedding)
+        with self.query_cache_lock:
+            self.query_cache[key] = (time.monotonic() + QUERY_CACHE_TTL, vector)
+            self.query_cache.move_to_end(key)
+            while len(self.query_cache) > QUERY_CACHE_SIZE:
+                self.query_cache.popitem(last=False)
+        return vector
+
+    def search(self, identity, library, query, role_code=None):
+        model = self.models.settings.embedding_model
+        if not self.store.has_candidates(identity, library, model, role_code):
+            return []
+        query_vector = self.query_vector(identity, query)
         terms = tokens(query)
 
         def scored_rows():
-            for row in self.store.candidates(identity, library, model, query_vector):
+            for row in self.store.candidates(identity, library, model, query_vector, role_code):
                 similarity = 1 - row["distance"]
                 coverage = lexical_coverage(terms, row)
                 if similarity >= MIN_SEMANTIC_SCORE or coverage >= MIN_LEXICAL_COVERAGE:
@@ -116,12 +148,12 @@ class KnowledgeEngine:
 
         return heapq.nlargest(TOP_K, scored_rows(), key=lambda result: result[0])
 
-    def chat(self, identity, library, question, history):
+    def chat(self, identity, library, question, history, role_code=None):
         query = contextualize(question, history)
         mode = self.models.settings.mode
         insufficient = {"answer": REFUSAL, "status": "insufficient_evidence", "citations": [], "mode": mode}
         try:
-            results = self.search(identity, library, query)
+            results = self.search(identity, library, query, role_code)
             if not results:
                 return insufficient
             source_versions = {(row["document_id"], row["version"]) for _, row in results}

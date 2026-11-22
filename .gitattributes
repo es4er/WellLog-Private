@@ -1,2 +1,5 @@
 /mvnw text eol=lf
 *.cmd text eol=crlf
+
+# Keep the reference material bytes stable for manifest SHA-256 verification.
+knowledge-service/materials/** -text whitespace=-blank-at-eof,cr-at-eol
