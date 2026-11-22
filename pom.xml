@@ -38,6 +38,13 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-websocket</artifactId>
 		</dependency>
+		
+		<!-- AOP：成员C 读写分离切面（@Slave 路由到从库） -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-aop</artifactId>
+		</dependency>
+
 		<!-- RabbitMQ 消息队列（Spring AMQP） -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>
