@@ -1,0 +1,92 @@
+{
+  "info": {
+    "name": "WellLog 仓储运营大屏",
+    "description": "Read-only checks for the real operational snapshot. Supply token from an INVENTORY login, nonInventoryToken from an ADMIN login, and otherRoleToken from a PMC or other business login. ADMIN preview requires demoRole=inventory; other roles cannot claim that preview context.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{token}}", "type": "string" }] },
+  "variable": [{ "key": "baseUrl", "value": "http://127.0.0.1:8088" }],
+  "item": [
+    {
+      "name": "Latest business window and consistent metrics",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?range=latest" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const r=pm.response.json(); const d=r.data;",
+        "pm.test('Snapshot succeeds',()=>{pm.response.to.have.status(200);pm.expect(r.code).to.equal(200);});",
+        "pm.test('Latest window is seven days',()=>pm.expect(d.trend).to.have.length(7));",
+        "pm.test('Occupancy cannot exceed usable locations',()=>pm.expect(d.summary.occupiedLocations).to.be.at.most(d.summary.usableLocations));",
+        "pm.test('Daily series reconcile to period totals',()=>{pm.expect(d.trend.reduce((n,p)=>n+p.inbound,0)).to.equal(d.summary.inboundMovements);pm.expect(d.trend.reduce((n,p)=>n+p.outbound,0)).to.equal(d.summary.outboundMovements);});",
+        "pm.test('Map contains real location identifiers',()=>pm.expect(d.zones.every(z=>z.locations.every(l=>Number.isInteger(l.id)&&l.code.length>0))).to.equal(true));",
+        "pm.test('Business dates are not in the future',()=>pm.expect(d.period.endDate<=d.generatedAt.slice(0,10)).to.equal(true));",
+        "if(d.warehouses.length)pm.collectionVariables.set('warehouseId',d.warehouses[0].id);"
+      ] } }]
+    },
+    {
+      "name": "Selected warehouse",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?warehouseId={{warehouseId}}&range=latest" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const r=pm.response.json();pm.test('Warehouse filter succeeds',()=>pm.expect(r.code).to.equal(200));",
+        "pm.test('Map is scoped to the requested warehouse',()=>pm.expect(r.data.zones.every(z=>z.warehouseId===Number(pm.collectionVariables.get('warehouseId')))).to.equal(true));"
+      ] } }]
+    },
+    {
+      "name": "Current seven days",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?range=7d" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const r=pm.response.json();pm.test('Current period succeeds',()=>pm.expect(r.code).to.equal(200));",
+        "pm.test('Current period ends today in Shanghai',()=>pm.expect(r.data.period.endDate).to.equal(r.data.generatedAt.slice(0,10)));",
+        "pm.test('Zero business days remain represented',()=>{pm.expect(r.data.trend).to.have.length(7);pm.expect(r.data.trend.every(p=>p.inbound>=0&&p.outbound>=0)).to.equal(true);});"
+      ] } }]
+    },
+    {
+      "name": "Current thirty days",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?range=30d" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const r=pm.response.json();pm.test('Thirty-day filter succeeds',()=>pm.expect(r.code).to.equal(200));pm.test('Thirty daily points returned',()=>pm.expect(r.data.trend).to.have.length(30));"
+      ] } }]
+    },
+    {
+      "name": "Invalid period rejected",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?range=forever" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Invalid range rejected',()=>pm.expect(pm.response.json().code).to.equal(400));"] } }]
+    },
+    {
+      "name": "Invalid warehouse rejected",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?warehouseId=-1" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Invalid warehouse rejected',()=>pm.expect(pm.response.json().code).to.equal(400));"] } }]
+    },
+    {
+      "name": "Unknown warehouse rejected",
+      "request": { "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?warehouseId=999999" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Unknown warehouse rejected',()=>pm.expect(pm.response.json().code).to.equal(404));"] } }]
+    },
+    {
+      "name": "Administrator inventory preview",
+      "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{nonInventoryToken}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?demoRole=inventory" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": [
+        "const r=pm.response.json();pm.test('Administrator inventory preview succeeds',()=>pm.expect(r.code).to.equal(200));",
+        "pm.test('Preview contains actual inventory and locations',()=>{pm.expect(r.data.summary).to.have.property('itemCount');pm.expect(r.data.zones).to.be.an('array');});"
+      ] } }]
+    },
+    {
+      "name": "Administrator other preview context rejected",
+      "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{nonInventoryToken}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?demoRole=warehouse" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Other administrator preview context rejected',()=>{const r=pm.response.json();pm.expect(r.code).to.equal(403);pm.expect(r.data).to.not.exist;});"] } }]
+    },
+    {
+      "name": "Business role cannot forge inventory preview",
+      "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{otherRoleToken}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot?demoRole=inventory" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Other business role cannot claim inventory preview',()=>{const r=pm.response.json();pm.expect(r.code).to.equal(403);pm.expect(r.data).to.not.exist;});"] } }]
+    },
+    {
+      "name": "Other roles cannot read metrics",
+      "request": { "auth": { "type": "bearer", "bearer": [{ "key": "token", "value": "{{nonInventoryToken}}", "type": "string" }] }, "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Non-inventory role denied without data',()=>{const r=pm.response.json();pm.expect(r.code).to.equal(403);pm.expect(r.data).to.not.exist;});"] } }]
+    },
+    {
+      "name": "Anonymous request cannot read metrics",
+      "request": { "auth": { "type": "noauth" }, "method": "GET", "url": "{{baseUrl}}/api/operations-screen/snapshot" },
+      "event": [{ "listen": "test", "script": { "type": "text/javascript", "exec": ["pm.test('Anonymous access rejected',()=>{const r=pm.response.json();pm.expect(r.code).to.equal(702);pm.expect(r.data).to.not.exist;});"] } }]
+    }
+  ]
+}

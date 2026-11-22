@@ -1,7 +1,8 @@
 :root {
   color-scheme: light;
-  font-family:
+  --wms-font-family:
     Inter, "PingFang SC", "Microsoft YaHei", "Noto Sans CJK SC", Arial, sans-serif;
+  font-family: var(--wms-font-family);
   color: #2a3430;
   background: #f6f8f5;
   font-synthesis: none;

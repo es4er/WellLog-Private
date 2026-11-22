@@ -5,7 +5,7 @@ from hmac import compare_digest
 import logging
 import os
 from pathlib import Path
-from typing import Annotated, Literal
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path as PathParameter, Request, Response
 from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
@@ -14,7 +14,7 @@ from download_models import model_directory
 from engine import CaptureError, FaceEngine, MAX_BASE64_LENGTH, MODEL_VERSION
 
 
-MAX_CAPTURE_BODY = 1_350_000
+MAX_CAPTURE_BODY = 680_000
 DEFAULT_VECTOR_DIR = Path(__file__).resolve().parent / "data" / "vectors"
 LOGGER = logging.getLogger("welllog.face")
 UserId = Annotated[int, PathParameter(gt=0, le=2**63 - 1)]
@@ -23,8 +23,7 @@ Frame = Annotated[str, StringConstraints(min_length=4, max_length=MAX_BASE64_LEN
 
 class Capture(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    frames: tuple[Frame, Frame]
-    direction: Literal["LEFT", "RIGHT"]
+    frames: tuple[Frame]
 
 
 class Profile(BaseModel):
@@ -105,7 +104,7 @@ def profile(user_id: UserId, request: Request):
 
 @profiles.put("/{user_id}", response_model=Profile)
 def enroll(user_id: UserId, request: Request, capture: Annotated[Capture, Depends(read_capture)]):
-    return engine_call(request.app.state.engine.enroll, user_id, capture.frames, capture.direction)
+    return engine_call(request.app.state.engine.enroll, user_id, capture.frames)
 
 
 @profiles.delete("/{user_id}", status_code=204)
@@ -116,7 +115,7 @@ def delete(user_id: UserId, request: Request) -> Response:
 
 @profiles.post("/{user_id}/verify", response_model=Verification)
 def verify(user_id: UserId, request: Request, capture: Annotated[Capture, Depends(read_capture)]):
-    matched = engine_call(request.app.state.engine.verify, user_id, capture.frames, capture.direction)
+    matched = engine_call(request.app.state.engine.verify, user_id, capture.frames)
     return {"matched": matched}
 
 

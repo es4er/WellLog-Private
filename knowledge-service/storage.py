@@ -13,6 +13,7 @@ CREATE TABLE IF NOT EXISTS documents (
     id TEXT PRIMARY KEY,
     owner TEXT NOT NULL,
     library TEXT NOT NULL CHECK (library IN ('personal', 'system')),
+    role_code TEXT NOT NULL DEFAULT '',
     latest_version INTEGER NOT NULL,
     active_version INTEGER
 );
@@ -46,7 +47,7 @@ CREATE INDEX IF NOT EXISTS index_queue ON versions(status, retry_at, updated_at)
 """
 
 DOC_VIEW = """
-SELECT d.id, d.owner, d.library, d.latest_version, d.active_version,
+SELECT d.id, d.owner, d.library, d.role_code, d.latest_version, d.active_version,
        v.file_name, v.status, v.updated_at, v.error, length(v.original) AS size
 FROM documents d JOIN versions v ON v.document_id = d.id AND v.version = d.latest_version
 """
@@ -62,26 +63,60 @@ class KnowledgeError(Exception):
 class Identity:
     user: str
     system_access: str
+    roles: tuple[str, ...] = ()
 
-    def scope(self, library: str):
+    @property
+    def is_admin(self):
+        return self.system_access == "write" and "ADMIN" in self.roles
+
+    def role_scope(self, role_code=None):
+        if self.system_access == "none":
+            raise KnowledgeError(403, "当前账号无权访问岗位资料。")
+        if role_code:
+            if role_code not in ROLE_CODES:
+                raise KnowledgeError(400, "岗位类型无效。")
+            if not self.is_admin and role_code not in self.roles:
+                raise KnowledgeError(403, "当前账号无权访问该岗位资料。")
+            allowed = (role_code,)
+        elif self.is_admin:
+            return "d.library = 'system' AND d.role_code <> ''", ()
+        else:
+            allowed = self.roles
+        if not allowed:
+            return "0", ()
+        placeholders = ",".join("?" for _ in allowed)
+        return f"d.library = 'system' AND d.role_code IN ({placeholders})", allowed
+
+    def scope(self, library: str, role_code=None):
         if library == "personal":
             return "d.library = 'personal' AND d.owner = ?", (self.user,)
         if library == "system":
             if self.system_access == "none":
-                raise KnowledgeError(403, "当前账号无权访问系统资料库。")
-            return "d.library = 'system'", ()
+                raise KnowledgeError(403, "当前账号无权访问公共资料。")
+            return "d.library = 'system' AND d.role_code = ''", ()
+        if library == "role":
+            return self.role_scope(role_code)
         if self.system_access == "none":
             return self.scope("personal")
-        return "(d.library = 'system' OR (d.library = 'personal' AND d.owner = ?))", (self.user,)
+        job_scope, job_params = self.role_scope(role_code)
+        return (f"((d.library = 'system' AND d.role_code = '') OR ({job_scope}) "
+                "OR (d.library = 'personal' AND d.owner = ?))", (*job_params, self.user))
 
     def may_read(self, document):
         if document["library"] == "personal":
             return document["owner"] == self.user
-        return self.system_access != "none"
+        if self.system_access == "none":
+            return False
+        return not document["role_code"] or self.is_admin or document["role_code"] in self.roles
 
     def check_write(self, library: str):
         if library == "system" and self.system_access != "write":
-            raise KnowledgeError(403, "仅有管理权限的账号可维护系统资料库。")
+            raise KnowledgeError(403, "仅系统管理员可维护公共资料。")
+        if library == "role" and not self.is_admin:
+            raise KnowledgeError(403, "仅系统管理员可维护岗位资料。")
+
+
+ROLE_CODES = ("ADMIN", "PMC", "WAREHOUSE", "QUALITY", "INVENTORY", "WORKER")
 
 
 def now():
@@ -92,7 +127,8 @@ def public_document(row):
     return {
         "id": row["id"],
         "fileName": row["file_name"],
-        "library": row["library"],
+        "library": "role" if row["role_code"] else row["library"],
+        "roleCode": row["role_code"] or None,
         "status": row["status"],
         "activeVersion": row["active_version"],
         "latestVersion": row["latest_version"],
@@ -133,6 +169,10 @@ class KnowledgeStore:
             connection.execute("SELECT vec_version()").fetchone()
             connection.execute("PRAGMA journal_mode=WAL")
             connection.executescript(SCHEMA)
+            columns = {row["name"] for row in connection.execute("PRAGMA table_info(documents)")}
+            if "role_code" not in columns:
+                connection.execute("ALTER TABLE documents ADD COLUMN role_code TEXT NOT NULL DEFAULT ''")
+            connection.execute("CREATE INDEX IF NOT EXISTS documents_role_scope ON documents(library, role_code)")
         with self.connect(write=True) as connection:
             connection.execute("UPDATE versions SET status='pending', claim=NULL WHERE status='indexing'")
 
@@ -144,26 +184,32 @@ class KnowledgeStore:
         if row is None or not identity.may_read(row):
             raise KnowledgeError(404, "资料不存在或当前账号无权访问。")
         if write:
-            identity.check_write(row["library"])
+            identity.check_write("role" if row["role_code"] else row["library"])
         return row
 
-    def list(self, identity, library):
-        predicate, params = identity.scope(library)
+    def list(self, identity, library, role_code=None):
+        predicate, params = identity.scope(library, role_code)
         with self.connect() as connection:
             rows = connection.execute(
                 DOC_VIEW + f" WHERE {predicate} ORDER BY v.updated_at DESC, d.id", params
             ).fetchall()
         return [public_document(row) for row in rows]
 
-    def submit(self, identity, document_id, library, file_name, media_type, contents):
+    def submit(self, identity, document_id, library, file_name, media_type, contents, role_code=None):
         with self.connect(write=True) as connection:
             if document_id is None:
                 identity.check_write(library)
+                if library == "role":
+                    if role_code not in ROLE_CODES:
+                        raise KnowledgeError(400, "请选择岗位资料所属岗位。")
+                else:
+                    role_code = ""
                 document_id = uuid.uuid4().hex
                 version = 1
                 connection.execute(
-                    "INSERT INTO documents VALUES (?, ?, ?, ?, NULL)",
-                    (document_id, identity.user if library == "personal" else "", library, version),
+                    "INSERT INTO documents(id, owner, library, role_code, latest_version, active_version) VALUES (?, ?, ?, ?, ?, NULL)",
+                    (document_id, identity.user if library == "personal" else "",
+                     "system" if library == "role" else library, role_code, version),
                 )
             else:
                 document = self.find_document(connection, document_id, identity, write=True)
@@ -277,8 +323,8 @@ class KnowledgeStore:
                 "DELETE FROM versions WHERE document_id=? AND version<>?", (document_id, version)
             )
 
-    def has_candidates(self, identity, library, model):
-        predicate, params = identity.scope(library)
+    def has_candidates(self, identity, library, model, role_code=None):
+        predicate, params = identity.scope(library, role_code)
         with self.connect() as connection:
             return connection.execute(
                 f"""SELECT 1 FROM chunks c
@@ -287,8 +333,8 @@ class KnowledgeStore:
                 (*params, model),
             ).fetchone() is not None
 
-    def candidates(self, identity, library, model, query_vector):
-        predicate, params = identity.scope(library)
+    def candidates(self, identity, library, model, query_vector, role_code=None):
+        predicate, params = identity.scope(library, role_code)
         with self.connect(vectors=True) as connection:
             yield from connection.execute(
                 f"""SELECT c.document_id, c.version, c.location, c.content, v.file_name,
@@ -308,3 +354,18 @@ class KnowledgeStore:
                 if row is None or not identity.may_read(row) or row["active_version"] != version:
                     return False
         return True
+
+    def graph_manifest(self, identity=None, library="all", role_code=None):
+        predicate, params = identity.scope(library, role_code) if identity else ("1", ())
+        with self.connect() as connection:
+            return [dict(row) for row in connection.execute(
+                f"""SELECT d.id, d.owner, d.library, d.role_code, d.active_version AS version, v.file_name
+                    FROM documents d JOIN versions v ON v.document_id=d.id AND v.version=d.active_version
+                    WHERE {predicate} ORDER BY d.id""", params)]
+
+    def graph_chunks(self, document_id, version):
+        with self.connect() as connection:
+            return [dict(row) for row in connection.execute(
+                """SELECT c.location, c.content FROM chunks c JOIN documents d
+                   ON d.id=c.document_id AND d.active_version=c.version
+                   WHERE c.document_id=? AND c.version=? ORDER BY c.position""", (document_id, version))]

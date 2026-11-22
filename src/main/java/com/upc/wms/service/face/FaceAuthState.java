@@ -9,7 +9,6 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.ThreadLocalRandom;
 
 @Component
 public class FaceAuthState {
@@ -28,16 +27,15 @@ public class FaceAuthState {
 
     public Challenge create(String binding) {
         String challengeId = UUID.randomUUID().toString();
-        String direction = ThreadLocalRandom.current().nextBoolean() ? "LEFT" : "RIGHT";
         try {
-            redis.opsForValue().set(challengeKey(challengeId), binding + ":" + direction, CHALLENGE_LIFETIME);
+            redis.opsForValue().set(challengeKey(challengeId), binding + ":FRONT", CHALLENGE_LIFETIME);
         } catch (DataAccessException e) {
             throw unavailable();
         }
-        return new Challenge(challengeId, direction, CHALLENGE_LIFETIME.toSeconds());
+        return new Challenge(challengeId, CHALLENGE_LIFETIME.toSeconds());
     }
 
-    public String consume(String challengeId, String binding) {
+    public void consume(String challengeId, String binding) {
         if (challengeId == null || !challengeId.matches("[0-9a-f-]{36}")) {
             throw invalidChallenge();
         }
@@ -47,13 +45,7 @@ public class FaceAuthState {
         } catch (DataAccessException e) {
             throw unavailable();
         }
-        if ((binding + ":LEFT").equals(value)) {
-            return "LEFT";
-        }
-        if ((binding + ":RIGHT").equals(value)) {
-            return "RIGHT";
-        }
-        throw invalidChallenge();
+        if (!(binding + ":FRONT").equals(value)) throw invalidChallenge();
     }
 
     public void limit(String bucket, int maxPerMinute) {
@@ -83,5 +75,5 @@ public class FaceAuthState {
         return new BusinessException(503, "人脸验证暂不可用，请稍后重试或使用密码登录");
     }
 
-    public record Challenge(String challengeId, String direction, long expiresIn) {}
+    public record Challenge(String challengeId, long expiresIn) {}
 }

@@ -3,6 +3,7 @@ import { roles } from '../data/roles'
 export const MENU_ROUTES = {
   工作台: '/workbench',
   人脸设置: '/account/face',
+  个人中心: '/account/profile',
   资料库: '/knowledge',
   智能体工会: '/agent-union',
   订单计划: '/plan-center',
@@ -23,6 +24,7 @@ export const MENU_ROUTES = {
   冻结查询: '/inventory-frozen',
   批次追溯: '/inventory-trace',
   数据分析: '/analytics',
+  仓储运营大屏: '/operations-screen',
   今日生产任务: '/worker-today',
   工序流程: '/worker-process',
   我的领料: '/my-picking',
@@ -75,7 +77,7 @@ export function isUnionRoute(path) {
   return path === '/agent-union' || path.startsWith('/agent-union/')
 }
 
-const ADMIN_NATIVE_PREFIXES = ['/admin/', '/agent-union']
+const ADMIN_NATIVE_PREFIXES = ['/admin/', '/agent-union', '/knowledge']
 const DEMO_ROLE_IDS = ['pmc', 'warehouse', 'inventory', 'quality', 'worker']
 
 export function isAdminNativePath(path, demoRoleQuery = '') {

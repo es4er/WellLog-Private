@@ -3,6 +3,7 @@
  * key 与 MENU_ROUTES / roles.visible 对齐；label 为侧栏展示名
  */
 export const warehouseNavGroups = [
+  { title: '资料与知识', items: [{ key: '资料库', label: '资料库', icon: 'standard' }] },
   {
     title: '仓储作业',
     items: [

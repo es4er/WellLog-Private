@@ -1,0 +1,226 @@
+{
+  "info": {
+    "name": "WellLog Neo4j 知识图谱授权与来源验收",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://127.0.0.1:8088"
+    }
+  ],
+  "item": [
+    {
+      "name": "Admin graph: provenance and connected endpoints",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/graph?library=all&roleCode=INVENTORY",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const g=pm.response.json();const docs=JSON.parse(pm.environment.get('adminDocIds'));const ids=g.nodes.map(n=>n.id);const sources=g.sources.map(s=>s.id);",
+              "pm.test('Thirty active source documents',()=>{pm.expect(g.status).to.eql('ready');pm.expect(g.stats.documents).to.eql(30);pm.expect(g.stats.syncedDocuments).to.eql(30);});",
+              "pm.test('Entities and explicit business facts exist',()=>{pm.expect(g.nodes.some(n=>n.type==='批次')).to.eql(true);pm.expect(g.edges.some(e=>e.label==='冻结原因')).to.eql(true);});",
+              "pm.test('All relations have visible endpoints and evidence',()=>pm.expect(g.edges.every(e=>ids.includes(e.source)&&ids.includes(e.target)&&e.sourceIds.length&&e.sourceIds.every(s=>sources.includes(s)))).to.eql(true));",
+              "pm.test('Evidence stays in authorized documents',()=>pm.expect(g.sources.every(s=>docs.includes(s.documentId)&&s.version>0&&s.location&&s.excerpt)).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Inventory graph: private source isolation",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/graph?library=all&roleCode=INVENTORY",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{inventoryToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const g=pm.response.json();const allowed=JSON.parse(pm.environment.get('inventoryDocIds'));const denied=JSON.parse(pm.environment.get('adminPrivateIds'));",
+              "pm.test('Only authorized inventory documents',()=>{pm.expect(g.stats.documents).to.eql(allowed.length);pm.expect(g.documents.every(d=>allowed.includes(d.id))).to.eql(true);});",
+              "pm.test('No administrator personal provenance',()=>pm.expect(g.sources.every(s=>!denied.includes(s.documentId)&&allowed.includes(s.documentId))).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "UTF8 entity search through Java proxy",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/graph?library=personal&q=%E9%98%B2%E6%B0%B4%E6%8E%A5%E5%A4%B4",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "const g=pm.response.json();pm.test('Chinese keyword matches a real entity',()=>pm.expect(g.nodes.some(n=>n.label==='防水接头')).to.eql(true));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Private document is hidden from inventory",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/graph?library=all&documentId=633e6f0e0d0c4113b6e3cc35d9e82e0f",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{inventoryToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('No private existence disclosure',()=>pm.response.to.have.status(404));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Warehouse cannot view inventory role graph",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/graph?library=role&roleCode=INVENTORY",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{warehouseToken}}",
+              "type": "string"
+            }
+          ]
+        },
+        "header": [
+          {
+            "key": "X-Knowledge-Roles",
+            "value": "ADMIN"
+          }
+        ]
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Cross role forbidden',()=>pm.response.to.have.status(403));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Invalid display limits are rejected",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/graph?limit=301",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('Bounded graph size',()=>pm.response.to.have.status(400));"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "name": "Existing public download still works",
+      "request": {
+        "method": "GET",
+        "url": "{{baseUrl}}/api/knowledge/documents/9b984c0b795e4d79b55fd0892cba407e/download",
+        "auth": {
+          "type": "bearer",
+          "bearer": [
+            {
+              "key": "token",
+              "value": "{{adminToken}}",
+              "type": "string"
+            }
+          ]
+        }
+      },
+      "event": [
+        {
+          "listen": "test",
+          "script": {
+            "type": "text/javascript",
+            "exec": [
+              "pm.test('HTTP 200',()=>pm.response.to.have.status(200));",
+              "pm.test('Original Markdown content',()=>pm.expect(pm.response.text()).to.include('常见问答'));"
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}

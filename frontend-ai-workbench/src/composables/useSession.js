@@ -65,6 +65,9 @@ const userId = ref(savedSession.userId ?? 1)
 const currentUser = ref(savedSession.user ?? null)
 const roleCodes = ref(savedSession.roleCodes ?? [])
 const permissionCodes = ref(savedSession.permissionCodes ?? [])
+const canViewOperationsScreen = computed(
+  () => activeRoleId.value === 'inventory' && roleCodes.value.includes('INVENTORY')
+)
 const prompt = ref(roles.find((role) => role.id === activeRoleId.value)?.defaultPrompt ?? roles[0].defaultPrompt)
 const activeStageIndex = ref(null)
 const loginForm = reactive({ username: '', password: '' })
@@ -89,6 +92,14 @@ const selectedStage = computed(() => activeStageIndex.value ?? activeRole.value.
 
 export function useSession() {
   const router = useRouter()
+
+  function canAccessOperationsScreen(demoRole) {
+    return canViewOperationsScreen.value || (
+      activeRoleId.value === 'admin' &&
+      roleCodes.value.includes('ADMIN') &&
+      demoRole === 'inventory'
+    )
+  }
 
   async function login() {
     const userCode = loginForm.username.trim()
@@ -151,6 +162,12 @@ export function useSession() {
     return completeLogin(data)
   }
 
+  function updateCurrentUser(user) {
+    if (!authed.value || user?.userId !== currentUser.value?.userId) return
+    currentUser.value = { ...currentUser.value, ...user }
+    saveSession({ ...loadSession(), user: currentUser.value })
+  }
+
   async function logout() {
     if (logoutPending.value) return
     logoutPending.value = true
@@ -197,8 +214,11 @@ export function useSession() {
     activeRoleId,
     userId,
     currentUser,
+    updateCurrentUser,
     roleCodes,
     permissionCodes,
+    canViewOperationsScreen,
+    canAccessOperationsScreen,
     activeRole,
     prompt,
     activeStageIndex,

@@ -1,27 +1,26 @@
 <script setup>
 import { computed, onBeforeUnmount, ref } from 'vue'
-import { Camera, Check, VideoCamera } from '@element-plus/icons-vue'
+import { Camera, Check, Loading, VideoCamera } from '@element-plus/icons-vue'
 
 const props = defineProps({
   requestChallenge: { type: Function, required: true },
   verify: { type: Function, required: true },
   startLabel: { type: String, default: '开启摄像头' },
   verifyLabel: { type: String, default: '采集并验证' },
-  disabled: Boolean
+  disabled: Boolean,
+  scanning: Boolean
 })
 const emit = defineEmits(['state'])
 
 const video = ref(null)
 const phase = ref('idle')
-const direction = ref('')
 const secondsLeft = ref(0)
 const error = ref('')
-const isLive = computed(() => phase.value === 'front' || phase.value === 'turn')
-const turnLabel = computed(() => direction.value === 'LEFT' ? '左侧' : '右侧')
+const isLive = computed(() => phase.value === 'front')
+const isScanning = computed(() => props.scanning && (isLive.value || phase.value === 'verifying'))
 
 let stream
 let challengeId
-let frontFrame
 let timer
 let expiresAt
 let attempt = 0
@@ -42,10 +41,8 @@ function reset() {
   attempt += 1
   releasePreview()
   challengeId = undefined
-  frontFrame = undefined
   expiresAt = undefined
   secondsLeft.value = 0
-  direction.value = ''
   setPhase('idle')
 }
 
@@ -113,11 +110,10 @@ async function start() {
 
     const challenge = await props.requestChallenge()
     if (currentAttempt !== attempt) return
-    if (!challenge?.challengeId || !['LEFT', 'RIGHT'].includes(challenge.direction) || !(challenge.expiresIn > 0)) {
+    if (!challenge?.challengeId || !(challenge.expiresIn > 0)) {
       throw new Error('采集挑战不可用，请重试。')
     }
     challengeId = challenge.challengeId
-    direction.value = challenge.direction
     expiresAt = Date.now() + challenge.expiresIn * 1000
     secondsLeft.value = Math.ceil(challenge.expiresIn)
     setPhase('front')
@@ -162,15 +158,8 @@ async function capture() {
     error.value = cause.message
     return
   }
-  if (phase.value === 'front') {
-    frontFrame = frame
-    setPhase('turn')
-    return
-  }
-
-  const payload = { challengeId, frames: [frontFrame, frame] }
+  const payload = { challengeId, frames: [frame] }
   const currentAttempt = attempt
-  frontFrame = undefined
   challengeId = undefined
   releasePreview()
   setPhase('verifying')
@@ -191,36 +180,39 @@ onBeforeUnmount(reset)
 
 <template>
   <div class="face-camera">
-    <div class="face-preview" :class="{ 'face-preview--live': isLive }">
+    <div class="face-preview" :class="{ 'face-preview--live': isLive, 'face-preview--scanning': isScanning, 'face-preview--verifying': phase === 'verifying' }" :aria-busy="phase === 'verifying'">
       <video v-show="isLive" ref="video" muted playsinline aria-label="摄像头实时预览"></video>
       <div v-if="isLive" class="preview-guide" aria-hidden="true"></div>
+      <div v-if="isScanning" class="face-scan-overlay" aria-hidden="true">
+        <div class="face-scan-grid"></div>
+        <div class="face-scan-frame"><i></i><i></i><i></i><i></i><div class="face-scan-line"></div></div>
+      </div>
       <div v-if="isLive" class="preview-indicators">
         <span class="preview-live"><i></i> 摄像头已开启</span>
         <span class="preview-timer">{{ secondsLeft }} 秒</span>
       </div>
-      <span v-if="isLive" class="preview-guide-label">取景辅助</span>
-      <div v-else class="preview-empty">
-        <VideoCamera aria-hidden="true" />
-        <span>{{ phase === 'opening' ? '正在开启摄像头…' : phase === 'verifying' ? '正在处理采集结果…' : '摄像头未开启' }}</span>
+      <span v-if="isLive" class="preview-guide-label">{{ scanning ? '正对取景框 · 拍摄一张即可' : '正脸取景辅助' }}</span>
+      <div v-else class="preview-empty" :class="{ 'preview-empty--verifying': phase === 'verifying' }" role="status">
+        <Loading v-if="phase === 'verifying'" class="face-recognition-spinner" aria-hidden="true" /><VideoCamera v-else aria-hidden="true" />
+        <span>{{ phase === 'opening' ? '正在开启摄像头…' : phase === 'verifying' ? '正在识别人脸，请稍候…' : '摄像头未开启' }}</span>
       </div>
     </div>
 
     <ol class="capture-steps" aria-label="采集步骤">
-      <li :class="{ current: phase === 'front', complete: phase === 'turn' || phase === 'verifying' }">
-        <Check v-if="phase === 'turn' || phase === 'verifying'" aria-hidden="true" />
-        <span v-else>1</span>
-        正面采集
-      </li>
-      <li :class="{ current: phase === 'turn', complete: phase === 'verifying' }">
+      <li :class="{ current: phase === 'front', complete: phase === 'verifying' }">
         <Check v-if="phase === 'verifying'" aria-hidden="true" />
-        <span v-else>2</span>
-        按提示转头
+        <span v-else>1</span>
+        拍摄正脸
+      </li>
+      <li :class="{ current: phase === 'verifying' }">
+        <Loading v-if="phase === 'verifying'" class="face-recognition-spinner" aria-hidden="true" /><span v-else>2</span>
+        识别验证
       </li>
     </ol>
     <p class="capture-instruction" aria-live="polite">
-      <template v-if="phase === 'front'">保持正脸，确保面部在取景框内，再点击采集。</template>
-      <template v-else-if="phase === 'turn'">将鼻尖转向<strong>画面{{ turnLabel }}</strong>，保持姿势并采集。</template>
-      <template v-else>请在光线充足处采集，确保画面内只有本人。</template>
+      <template v-if="phase === 'front'">请正对摄像头，面部保持在取景框内，点击下方按钮拍摄一张正脸照。</template>
+      <template v-else-if="phase === 'verifying'">正脸照片已采集，正在验证，请稍候。</template>
+      <template v-else>请在光线充足处采集，确保画面内只有本人，只需拍摄一张正脸照。</template>
     </p>
     <p v-if="error" class="camera-error" role="alert">{{ error }}</p>
 
@@ -229,10 +221,10 @@ onBeforeUnmount(reset)
         <Camera aria-hidden="true" />{{ startLabel }}
       </button>
       <button v-else-if="isLive" type="button" class="camera-primary" @click="capture">
-        <Camera aria-hidden="true" />{{ phase === 'front' ? '采集正面' : verifyLabel }}
+        <Camera aria-hidden="true" />{{ verifyLabel }}
       </button>
       <button v-else type="button" class="camera-primary" disabled>
-        {{ phase === 'opening' ? '正在准备…' : '处理中…' }}
+        <Loading v-if="phase === 'verifying'" class="face-recognition-spinner" aria-hidden="true" />{{ phase === 'opening' ? '正在准备…' : '正在识别…' }}
       </button>
       <button v-if="isLive || phase === 'opening'" type="button" class="camera-secondary" @click="cancel">取消</button>
     </div>
@@ -272,6 +264,22 @@ onBeforeUnmount(reset)
   height: 100%;
   object-fit: contain;
 }
+
+.face-preview--verifying { background: #142c24; border-color: #365646; }
+.face-scan-overlay { position: absolute; z-index: 1; inset: 0; pointer-events: none; }
+.face-scan-grid { position: absolute; inset: 0; opacity: .16; background-image: linear-gradient(#85e7b9 1px, transparent 1px), linear-gradient(90deg, #85e7b9 1px, transparent 1px); background-size: 26px 26px; mask-image: radial-gradient(ellipse, #000, transparent 75%); }
+.face-scan-frame { position: absolute; inset: 12% 22%; overflow: hidden; border-radius: 15px; }
+.face-scan-frame > i { position: absolute; width: 22px; height: 22px; border: solid #a0f1c9; filter: drop-shadow(0 0 5px #7fffc2); }
+.face-scan-frame > i:nth-child(1) { inset: 0 auto auto 0; border-width: 2px 0 0 2px; border-radius: 12px 0 0; }
+.face-scan-frame > i:nth-child(2) { inset: 0 0 auto auto; border-width: 2px 2px 0 0; border-radius: 0 12px 0 0; }
+.face-scan-frame > i:nth-child(3) { inset: auto auto 0 0; border-width: 0 0 2px 2px; border-radius: 0 0 0 12px; }
+.face-scan-frame > i:nth-child(4) { inset: auto 0 0 auto; border-width: 0 2px 2px 0; border-radius: 0 0 12px; }
+.face-scan-line { position: absolute; inset: 0 0 auto; height: 24%; border-bottom: 2px solid #b7ffe0; background: linear-gradient(transparent, rgb(121 255 192 / 28%)); box-shadow: 0 5px 15px -8px #8fffc8; animation: face-scan-sweep 2.2s ease-in-out infinite alternate; }
+.face-preview .preview-empty--verifying { position: relative; z-index: 2; color: #c1f7da; }
+.face-recognition-spinner { animation: face-recognition-spin 1.1s linear infinite; }
+@keyframes face-scan-sweep { from { top: 0; } to { top: 76%; } }
+@keyframes face-recognition-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .face-scan-line { animation: none; top: 40%; } .face-recognition-spinner { animation: none; } }
 
 .preview-empty {
   display: grid;

@@ -1,10 +1,8 @@
 <script setup>
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Collection } from '@element-plus/icons-vue'
-import { isFaceAuthEnabled } from '../api'
+import { ArrowDown, ArrowRight, Fold, Expand, SwitchButton, User, Lock } from '@element-plus/icons-vue'
 import { useSession } from '../composables/useSession'
-import { useDisplayName } from '../composables/useRoleAccess'
 import { useWorkspaceTabs } from '../composables/useWorkspaceTabs'
 import { menuToPath, pathToMenu, isUnionRoute, resolveAdminDemoContext, demoNavigateTarget } from '../router/menuRoutes'
 import { qualityNavGroups, qualityTopItems, qualityGuideLinks } from '../data/qualityNav'
@@ -18,10 +16,11 @@ import { roles } from '../data/roles'
 
 const route = useRoute()
 const router = useRouter()
-const { activeRole, logout, logoutPending, logoutError } = useSession()
-const faceEnabled = ref(false)
-onMounted(async () => { faceEnabled.value = await isFaceAuthEnabled() })
-const { displayName, displayInitial } = useDisplayName()
+const { activeRole, currentUser, logout, logoutPending, logoutError } = useSession()
+const accountName = computed(() => currentUser.value?.userName || activeRole.value.label)
+const accountInitial = computed(() => accountName.value.slice(0, 1))
+const pageTitle = computed(() => route.meta.title || currentMenu.value || '工作台')
+const mobileSidebarOpen = ref(false)
 const { showTabs, openTabs, activePath, activateTab, closeTab } = useWorkspaceTabs(activeRole)
 
 const isUnionPage = computed(() => isUnionRoute(route.path))
@@ -124,8 +123,20 @@ function openGuide(link) {
 }
 
 function toggleSidebar() {
+  if (window.matchMedia('(max-width: 760px)').matches) {
+    mobileSidebarOpen.value = !mobileSidebarOpen.value
+    if (mobileSidebarOpen.value) sidebarCollapsed.value = false
+    return
+  }
   sidebarCollapsed.value = !sidebarCollapsed.value
 }
+
+function accountCommand(command) {
+  if (command === 'logout') logout()
+  else router.push({ name: 'account-profile', query: command === 'face' ? { tab: 'face' } : {} })
+}
+
+watch(() => route.fullPath, () => { mobileSidebarOpen.value = false })
 
 function toggleNavGroup(title) {
   expandedNavGroup.value = expandedNavGroup.value === title ? null : title
@@ -220,17 +231,41 @@ watch(
 </script>
 
 <template>
-  <div :class="['home-shell', { 'sidebar-collapsed': sidebarCollapsed && useStyledSidebar }]">
-    <aside :class="['home-sidebar', { 'quality-sidebar': useStyledSidebar }]">
-      <div class="brand">
+  <div :class="['home-shell', { 'sidebar-collapsed': sidebarCollapsed && useStyledSidebar, 'mobile-sidebar-open': mobileSidebarOpen }]">
+    <header class="app-topbar">
+      <RouterLink class="topbar-brand" to="/workbench" aria-label="WellLog WMS 工作台">
         <span class="brand-mark">W</span>
-        <strong v-show="!sidebarCollapsed || !useStyledSidebar">WellLog WMS</strong>
-      </div>
-
-      <RouterLink class="knowledge-shortcut" :to="{ name: 'knowledge' }" aria-label="资料库" title="资料库">
-        <Collection aria-hidden="true" />
-        <span v-show="!sidebarCollapsed || !useStyledSidebar">资料库</span>
+        <span class="topbar-brand-copy"><strong>WellLog <em>WMS</em></strong><small>智能仓储管理平台</small></span>
       </RouterLink>
+      <div class="topbar-location">
+        <button type="button" class="topbar-icon-button sidebar-toggle" aria-label="切换导航菜单" aria-controls="workspace-navigation" @click="toggleSidebar">
+          <Expand v-if="sidebarCollapsed" aria-hidden="true" /><Fold v-else aria-hidden="true" />
+        </button>
+        <span class="topbar-workspace">工作空间</span><ArrowRight class="breadcrumb-arrow" aria-hidden="true" />
+        <span class="topbar-page-title">{{ pageTitle }}</span>
+        <span v-if="adminDemoContext" class="topbar-demo">演示 · {{ adminDemoRoleLabel }}</span>
+      </div>
+      <div class="topbar-account">
+        <RouterLink class="topbar-profile" :to="{ name: 'account-profile' }" aria-label="打开个人资料">
+          <span class="account-avatar">{{ accountInitial }}</span>
+          <span class="topbar-user-copy"><strong>{{ accountName }}</strong><small>{{ activeRole.label }}</small></span>
+        </RouterLink>
+        <el-dropdown trigger="click" placement="bottom-end" @command="accountCommand">
+          <button type="button" class="topbar-icon-button account-menu-trigger" aria-label="账号菜单"><ArrowDown aria-hidden="true" /></button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="profile" :icon="User">个人资料</el-dropdown-item>
+              <el-dropdown-item command="face" :icon="Lock">人脸设置</el-dropdown-item>
+              <el-dropdown-item command="logout" :icon="SwitchButton" divided :disabled="logoutPending">{{ logoutPending ? '正在退出…' : '退出登录' }}</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+      </div>
+      <div v-if="logoutError" class="topbar-logout-error" role="alert">退出未完成：{{ logoutError }}<button type="button" :disabled="logoutPending" @click="logout">重试</button></div>
+    </header>
+    <button v-if="mobileSidebarOpen" class="sidebar-backdrop" type="button" aria-label="关闭导航菜单" @click="mobileSidebarOpen = false"></button>
+    <aside id="workspace-navigation" :class="['home-sidebar', { 'quality-sidebar': useStyledSidebar }]">
+
 
       <!-- 质检 / PMC / 仓管 / 库存 / 生产工人：分组手风琴侧栏 -->
       <nav v-if="activeNavConfig" class="home-nav quality-nav role-nav-accordion">
@@ -462,23 +497,6 @@ watch(
         >{{ item }}</button>
       </nav>
 
-      <div class="user-card">
-        <span>{{ displayInitial }}</span>
-        <div v-show="!sidebarCollapsed || !useStyledSidebar">
-          <strong>{{ displayName }}</strong>
-          <small>{{ activeRole.label }}</small>
-          <RouterLink v-if="faceEnabled" class="account-face-link" :to="{ name: 'account-face' }">人脸设置</RouterLink>
-        </div>
-        <button
-          v-show="!sidebarCollapsed || !useStyledSidebar"
-          class="logout-button"
-          type="button"
-          title="退出登录"
-          :disabled="logoutPending"
-          @click="logout"
-        >{{ logoutPending ? '退出中' : '退出' }}</button>
-      </div>
-      <p v-if="logoutError" class="account-logout-error" role="alert">退出未完成：{{ logoutError }}</p>
     </aside>
 
     <main
@@ -511,10 +529,6 @@ watch(
           >×</span>
         </button>
       </div>
-      <div v-else-if="!isUnionPage" class="home-identity">
-        <span v-if="adminDemoContext" class="identity-demo">演示预览 · {{ adminDemoRoleLabel }}</span>
-        <span v-else class="identity-role">{{ activeRole.label }}</span>
-      </div>
       <div class="home-main-body">
         <RouterView v-slot="{ Component }">
           <KeepAlive include="WorkerProcessPage">
@@ -527,6 +541,89 @@ watch(
 </template>
 
 <style scoped>
+.home-shell {
+  --sidebar-width: 246px;
+  --topbar-height: 72px;
+  grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
+  padding-top: var(--topbar-height);
+}
+.home-shell.sidebar-collapsed { --sidebar-width: 72px; }
+.home-sidebar {
+  position: sticky;
+  top: var(--topbar-height);
+  height: calc(100dvh - var(--topbar-height));
+  min-height: 0;
+  padding-top: 18px;
+  overflow-y: auto;
+  z-index: 30;
+}
+.home-main.home-main-tabs { min-height: calc(100dvh - var(--topbar-height)); }
+.app-topbar {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 100;
+  height: var(--topbar-height);
+  display: flex;
+  align-items: center;
+  border-bottom: 1px solid #dfe7e1;
+  background: #fff;
+  box-shadow: 0 2px 12px rgb(32 59 44 / 3%);
+}
+.topbar-brand {
+  flex: 0 0 var(--sidebar-width);
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 0 23px;
+  color: #243e31;
+  text-decoration: none;
+  overflow: hidden;
+}
+.topbar-brand .brand-mark { flex: 0 0 38px; width: 38px; height: 38px; border-radius: 12px; background: #2f614a; color: #fff; font-size: 23px; }
+.topbar-brand-copy { display: grid; gap: 4px; white-space: nowrap; }
+.topbar-brand-copy strong { font-size: 19px; letter-spacing: -.5px; }
+.topbar-brand-copy em { font-size: 12px; font-style: normal; font-weight: 500; color: #7a8f81; letter-spacing: 1px; }
+.topbar-brand-copy small { font-size: 10px; color: #829187; letter-spacing: 2px; }
+.sidebar-collapsed .topbar-brand { padding: 0 17px; }
+.sidebar-collapsed .topbar-brand-copy { display: none; }
+.topbar-location { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0 20px; font-size: 13px; }
+.topbar-workspace { color: #8b978f; white-space: nowrap; }
+.breadcrumb-arrow { width: 12px; color: #b0bbb3; flex-shrink: 0; }
+.topbar-page-title { color: #344e3f; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-demo { color: #51739b; background: #f0f5fa; padding: 4px 8px; border-radius: 5px; font-size: 11px; white-space: nowrap; }
+.topbar-account { display: flex; align-items: center; gap: 2px; padding: 0 26px 0 12px; }
+.topbar-profile { display: flex; align-items: center; gap: 11px; padding: 6px 9px; border-radius: 10px; color: #304b3c; text-decoration: none; transition: background .15s; }
+.topbar-profile:hover, .topbar-profile.router-link-active { background: #f1f6f2; }
+.account-avatar { display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; border: 3px solid #fff; border-radius: 50%; background: #e5ecdf; box-shadow: 0 0 0 1px #dce5d8; color: #466244; font-size: 15px; font-weight: 700; }
+.topbar-user-copy { display: grid; gap: 4px; min-width: 65px; max-width: 160px; }
+.topbar-user-copy strong { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.topbar-user-copy small { font-size: 10px; color: #87958c; }
+.topbar-icon-button { display: grid; place-items: center; width: 32px; height: 32px; border: 0; border-radius: 7px; color: #73877a; background: transparent; cursor: pointer; }
+.topbar-icon-button:hover { background: #edf4ef; color: #2f614a; }
+.topbar-icon-button svg { width: 17px; height: 17px; }
+.topbar-profile:focus-visible, .topbar-icon-button:focus-visible { outline: 2px solid #5a866c; outline-offset: 3px; }
+.account-menu-trigger svg { width: 13px; height: 13px; }
+.topbar-logout-error { position: absolute; right: 24px; top: calc(100% + 8px); max-width: min(90vw, 450px); padding: 12px 16px; border: 1px solid #edc9c3; border-radius: 10px; background: #fff4f1; color: #a5372c; font-size: 13px; }
+.topbar-logout-error button { margin-left: 12px; color: inherit; border: 0; background: transparent; text-decoration: underline; cursor: pointer; }
+.sidebar-backdrop { display: none; }
+@media (min-width: 761px) and (max-width: 1180px) {
+  .home-shell { --sidebar-width: 220px; }
+  .home-shell.sidebar-collapsed { --sidebar-width: 72px; }
+  .topbar-brand { padding-left: 18px; }
+}
+@media (max-width: 760px) {
+  .home-shell, .home-shell.sidebar-collapsed { --topbar-height: 64px; --sidebar-width: 64px; grid-template-columns: minmax(0, 1fr); }
+  .topbar-brand, .sidebar-collapsed .topbar-brand { padding: 0 13px; }
+  .topbar-brand-copy, .topbar-workspace, .breadcrumb-arrow, .topbar-demo { display: none; }
+  .topbar-location { padding: 0 8px; gap: 8px; }
+  .topbar-account { padding: 0 10px 0 0; }
+  .topbar-user-copy { display: none; }
+  .home-sidebar { position: fixed; left: 0; bottom: 0; width: 246px; transform: translateX(-100%); background: #f9fcf9; transition: transform .18s; }
+  .mobile-sidebar-open .home-sidebar { transform: translateX(0); }
+  .sidebar-backdrop { display: block; position: fixed; inset: 64px 0 0; z-index: 25; border: 0; background: rgb(24 43 32 / 30%); }
+}
+
 .knowledge-shortcut {
   display: flex;
   align-items: center;

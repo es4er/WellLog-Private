@@ -54,7 +54,7 @@ class Settings:
     dify_key: str
     timeout: float
     max_file_bytes: int
-    keep_alive: str = "0"
+    keep_alive: str = "10m"
 
     @property
     def mode(self):
@@ -89,7 +89,7 @@ class Settings:
             dify_key,
             timeout,
             max_file_bytes,
-            os.environ.get("OLLAMA_KEEP_ALIVE", "0").strip(),
+            os.environ.get("OLLAMA_KEEP_ALIVE", "10m").strip(),
         )
 
 
@@ -120,6 +120,20 @@ class Models:
         self.settings = settings
         # Use the configured upstream directly. Avoid forwarding credentials to redirects or ambient proxies.
         self.opener = request.build_opener(request.ProxyHandler({}), RejectRedirect())
+
+    def warmup(self):
+        # Match the real chat context so the first question can reuse the loaded runner.
+        if self.settings.keep_alive in {"0", "0s", "0m", "0ms"}:
+            return
+        self.embed(["资料检索服务预热"])
+        if self.settings.mode == "local":
+            self.post(self.settings.ollama_url + "/api/chat", {
+                "model": self.settings.chat_model,
+                "messages": [],
+                "stream": False,
+                "keep_alive": self.settings.keep_alive,
+                "options": {"num_ctx": 8192},
+            })
 
     def post(self, url, body, token=""):
         headers = {"Content-Type": "application/json", "Accept": "application/json"}

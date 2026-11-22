@@ -24,9 +24,6 @@ MAX_FRAME_BYTES = 500_000
 MAX_BASE64_LENGTH = 4 * ((MAX_FRAME_BYTES + 2) // 3)
 MIN_FACE_EDGE = 80
 CENTER_YAW_LIMIT = 0.16
-TURN_YAW_MINIMUM = 0.14
-TURN_YAW_DELTA = 0.12
-SAME_CAPTURE_THRESHOLD = 0.45
 COLLECTION = "welllog_face_sface_2021dec"
 
 
@@ -108,10 +105,9 @@ class FaceEngine:
                 return {"enrolled": False, "updatedAt": None}
             return {"enrolled": True, "updatedAt": record.payload["updatedAt"]}
 
-    def enroll(self, user_id: int, frames: tuple[str, str], direction: str) -> dict:
+    def enroll(self, user_id: int, frames: tuple[str]) -> dict:
         with self.lock:
-            frontal, turned = self._capture(frames, direction)
-            template = unit_vector(frontal + turned)
+            template = self._capture(frames)
             updated_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
             self.database.upsert(
                 collection_name=COLLECTION,
@@ -132,15 +128,15 @@ class FaceEngine:
                 wait=True,
             )
 
-    def verify(self, user_id: int, frames: tuple[str, str], direction: str) -> bool:
+    def verify(self, user_id: int, frames: tuple[str]) -> bool:
         with self.lock:
             # Validate captures before checking enrollment to keep errors consistent.
-            captured = self._capture(frames, direction)
+            captured = self._capture(frames)
             record = self._record(user_id, with_vectors=True)
             if record is None:
                 return False
             template = np.asarray(record.vector, dtype=np.float32)
-            return all(float(frame @ template) >= self.threshold for frame in captured)
+            return float(captured @ template) >= self.threshold
 
     def _record(self, user_id: int, *, with_vectors: bool):
         records = self.database.retrieve(
@@ -153,24 +149,14 @@ class FaceEngine:
             return None
         return records[0]
 
-    def _capture(self, frames: tuple[str, str], direction: str) -> tuple[np.ndarray, np.ndarray]:
-        frontal_image, turned_image = (decode_frame(frame) for frame in frames)
-        frontal_face = self._detect(frontal_image)
-        turned_face = self._detect(turned_image)
-        frontal_yaw = yaw_from_landmarks(frontal_face)
-        turned_yaw = yaw_from_landmarks(turned_face)
-        if abs(frontal_yaw) > CENTER_YAW_LIMIT:
+    def _capture(self, frames: tuple[str]) -> np.ndarray:
+        if len(frames) != 1:
+            raise CaptureError("FACE_INVALID_CAPTURE")
+        image = decode_frame(frames[0])
+        face = self._detect(image)
+        if abs(yaw_from_landmarks(face)) > CENTER_YAW_LIMIT:
             raise CaptureError("FACE_CENTER_REQUIRED")
-        direction_sign = -1 if direction == "LEFT" else 1
-        if (direction_sign * turned_yaw < TURN_YAW_MINIMUM
-                or direction_sign * (turned_yaw - frontal_yaw) < TURN_YAW_DELTA):
-            raise CaptureError("FACE_TURN_REQUIRED")
-
-        frontal = self._embedding(frontal_image, frontal_face)
-        turned = self._embedding(turned_image, turned_face)
-        if float(frontal @ turned) < SAME_CAPTURE_THRESHOLD:
-            raise CaptureError("FACE_INCONSISTENT")
-        return frontal, turned
+        return self._embedding(image, face)
 
     def _detect(self, image: np.ndarray) -> np.ndarray:
         height, width = image.shape[:2]
