@@ -21,6 +21,14 @@ wms:
     core-pool-size: 4
     max-pool-size: 8
     queue-capacity: 200
+      # 成员C 性能优化开关
+  perf:
+    # 读写分离总开关：false=从库复用主库（保持原有行为），true=只读走 3307 从库
+    read-replica:
+      enabled: false
+    # 库存明细列表缓存过期时间（分钟）
+    cache:
+      detail-ttl-minutes: 10
   webservice:
     # Web Services（SOAP）客户端默认地址
     client:
@@ -43,10 +51,18 @@ wms:
 # 数据库的驱动
 spring:
   datasource:
-    url: jdbc:mysql://localhost:3306/wms_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
-    driver-class-name: com.mysql.cj.jdbc.Driver
-    username: root
-    password: ${DB_PASSWORD:}
+    # 主库：承载所有写操作与默认请求（成员C 读写分离）
+    master:
+      url: jdbc:mysql://localhost:3306/wms_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+      driver-class-name: com.mysql.cj.jdbc.Driver
+      username: root
+      password: ${DB_PASSWORD:}
+    # 从库：仅当 wms.perf.read-replica.enabled=true 时启用，承接 @Slave 只读查询
+    slave:
+      url: jdbc:mysql://localhost:3307/wms_db?useUnicode=true&characterEncoding=utf8&serverTimezone=Asia/Shanghai&useSSL=false&allowPublicKeyRetrieval=true
+      driver-class-name: com.mysql.cj.jdbc.Driver
+      username: root
+      password: ${DB_PASSWORD:}
   data:
     redis:
       # Redis服务器地址

@@ -21,6 +21,7 @@ import com.upc.wms.mapper.InvTransactionMapper;
 import com.upc.wms.mapper.MdBatchMapper;
 import com.upc.wms.mapper.MdItemMapper;
 import com.upc.wms.perf.InventoryDetailCache;
+import com.upc.wms.perf.Slave;
 import com.upc.wms.service.InventoryService;
 import com.upc.wms.vo.InvFreezeRecordVO;
 import com.upc.wms.vo.InvInventoryDetailVO;
@@ -52,6 +53,7 @@ public class InventoryServiceImpl implements InventoryService {
     }
 
     @Override
+    @Slave
     public List<InvInventoryDetailVO> queryInventoryWithDetail() {
         List<InvInventoryDetailVO> cached = inventoryDetailCache.get();
         if (cached != null) {
