@@ -1,0 +1,49 @@
+WellLog WMS 数据库读写分离功能截图介绍
+
+01-docker-before.png
+展示改造前的 Docker 数据库运行环境，说明项目原有数据库运行基础，为后续部署 MySQL 主库和从库提供环境对照。该截图主要用于说明改造前的数据库环境状态，不代表主从复制已经建立。
+
+02-master-config.png
+展示 MySQL 主库的配置内容，包括主库实例标识及主从复制所需的相关配置。主库 server_id 设置为 1，并通过 binlog 为从库复制主库数据变更提供基础。主库通过宿主机端口 13306 访问，容器内部 MySQL 端口为 3306。
+
+03-master-status.png
+展示主库运行状态检查结果。重点用于确认主库实例身份及可写状态。项目验证记录中，主库 server_id 为 1，read_only=0，super_read_only=0，说明该实例承担主库职责并允许正常写入。
+
+04-replica-container.png
+展示 MySQL 从库 Docker 容器的运行状态及端口映射。从库容器名称为 welllog-mysql-replica，宿主机通过 127.0.0.1:3307 访问，容器内部端口为 3306。该截图用于说明从库容器已经部署并运行；主从复制是否正常还需要结合复制状态进行判断。
+
+05-replica-config.png
+展示 MySQL 从库的配置内容。从库 server_id 设置为 2，与主库 server_id=1 区分；同时配置主从复制相关参数，并启用 read_only=1 和 super_read_only=1，以限制从库承担业务写入，主要用于只读查询。
+
+06-replica-restart-persist.png
+展示从库容器重启后的只读状态检查结果。通过重启从库，再次检查 read_only 和 super_read_only，验证只读配置是否能够持续生效。项目已完成该项验证，从库重启后 read_only=1、super_read_only=1 仍然生效。
+
+07-replication-user.png
+展示主从复制及应用访问所使用的数据库账号和权限配置。需要区分复制账号与应用只读账号：复制账号用于主从复制连接；应用从库账号 wms_reader 用于业务查询，并仅拥有 wms_db 范围内的 SELECT 权限，不具备业务写入权限，符合最小权限原则。
+
+08-replication-status.png
+展示 MySQL 从库的主从复制状态。重点检查 Replica_IO_Running、Replica_SQL_Running 和 Seconds_Behind_Source 等指标。项目此前验证结果为 Replica_IO_Running=Yes、Replica_SQL_Running=Yes、Seconds_Behind_Source=0，说明检查时复制 IO 线程和 SQL 线程正常运行，复制延迟指标为 0。该结果仅代表当时检查时的状态。
+
+09-application-datasource.png
+展示 Spring Boot 应用的主从双数据源配置。应用分别配置主库和从库连接信息：主库通过 127.0.0.1:13306 访问，从库通过 127.0.0.1:3307 访问。两个数据源分别建立连接池，再由动态路由数据源统一管理。数据库账号和密码通过环境变量读取，避免将敏感凭据直接写入代码或普通配置文件。
+
+10-application-startup.png
+展示 Spring Boot 应用启动过程及数据源初始化情况。重点用于检查应用是否成功启动、主库和从库连接池是否完成初始化，以及从库健康检查状态是否符合预期。项目此前启动验证中，两个 HikariCP 连接池均完成初始化，从库健康状态进入 UP。
+
+11-phase9-tests.png
+展示数据库读写分离阶段性自动化测试结果。测试覆盖数据源配置、路由上下文、注解识别、默认 MASTER 路由、从库健康检查及业务方法路由等功能。项目阶段性记录中，阶段九-2测试曾有 34 项通过，阶段九-3测试曾有 36 项通过；具体以截图实际显示的测试结果为准。
+
+12-1-routing-interceptor.png
+展示读写分离路由拦截器的关键实现。拦截器在业务方法执行前识别 @ReadOnlyRoute 注解，并结合从库健康状态决定使用 REPLICA 还是 MASTER；业务方法执行结束后清理路由上下文，避免线程复用时残留路由状态。该部分是业务方法注解与底层数据源选择之间的连接环节。
+
+12-dynamic-routing-code.png
+展示业务层动态路由代码及 @ReadOnlyRoute 注解的使用方式。项目通过注解标记适合进入从库的只读业务方法，由统一路由机制决定实际数据源。本次在 MasterDataServiceImpl、WarehouseServiceImpl 和 InventoryServiceImpl 中，对 22 个只读业务方法添加了该注解。未标记的方法默认走 MASTER；涉及缓存、库位选择或强一致性要求的部分查询仍保留主库访问方式。
+
+13-read-write-routing.png
+展示业务层读写路由规则及相关代码。标记 @ReadOnlyRoute 的只读业务方法，在从库健康时可以路由到 REPLICA；未标记的方法默认进入 MASTER，写操作也保持默认主库路径。需要注意，@Transactional(readOnly=true) 与 @ReadOnlyRoute 不是同一个概念，事务只读属性本身不会自动触发本项目的从库路由。
+
+14-real-db-routing.png
+展示基于真实数据库的数据源路由验证结果。验证过程先确认主库和从库的数据源身份及路由映射，再通过真实 Spring Service 代理调用 listItems()。日志显示 listItems -> REPLICA，验证结果对应的目标数据源身份为 server_id=2。截图还展示 snapshot() 的默认 MASTER 路由结果，对应 server_id=1。这里验证的是运行时路由决策与已验证的数据源身份映射，不应理解为逐条 SQL 的物理连接追踪。snapshot() 是只读快照方法，不是写入验证。
+
+15-master-replica-identity.png
+展示主库、从库及路由数据源目标的真实身份对照。项目验证结果中，masterDataSource 查询得到 server_id=1，replicaDataSource 查询得到 server_id=2；RoutingDataSource 选择 MASTER 时对应 server_id=1，选择 REPLICA 时对应 server_id=2。该截图用于证明两个物理数据源连接到不同的 MySQL 实例，并且动态路由数据源的目标映射符合预期。
