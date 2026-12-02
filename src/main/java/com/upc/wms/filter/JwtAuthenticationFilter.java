@@ -45,7 +45,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             "/upload/**",
             "/captcha/**",
             "/temp/**",
-            "/favicon.ico"
+            "/favicon.ico",
+            "/perf/instance"
     };
 
     @Override
