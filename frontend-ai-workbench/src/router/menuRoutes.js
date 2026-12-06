@@ -1,6 +1,7 @@
 import { roles } from '../data/roles'
 
 export const MENU_ROUTES = {
+  'Dify 工作流': '/dify-workflows',
   工作台: '/workbench',
   人脸设置: '/account/face',
   个人中心: '/account/profile',
@@ -77,7 +78,7 @@ export function isUnionRoute(path) {
   return path === '/agent-union' || path.startsWith('/agent-union/')
 }
 
-const ADMIN_NATIVE_PREFIXES = ['/admin/', '/agent-union', '/knowledge']
+const ADMIN_NATIVE_PREFIXES = ['/admin/', '/agent-union', '/knowledge', '/dify-workflows']
 const DEMO_ROLE_IDS = ['pmc', 'warehouse', 'inventory', 'quality', 'worker']
 
 export function isAdminNativePath(path, demoRoleQuery = '') {

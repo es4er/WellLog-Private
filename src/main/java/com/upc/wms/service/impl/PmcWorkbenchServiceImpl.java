@@ -99,6 +99,15 @@ public class PmcWorkbenchServiceImpl implements PmcWorkbenchService {
 
     @Override
     public PmcWorkbenchOverview getOverview() {
+        return buildOverview(false);
+    }
+
+    @Override
+    public PmcWorkbenchOverview getEvidenceOverview() {
+        return buildOverview(true);
+    }
+
+    private PmcWorkbenchOverview buildOverview(boolean factsOnly) {
         List<PmcProductionPlan> plans = planMapper.selectList(
                 new LambdaQueryWrapper<PmcProductionPlan>().orderByDesc(PmcProductionPlan::getCreatedAt));
         List<PmcRequisitionOrder> requisitions = requisitionMapper.selectList(null);
@@ -115,6 +124,11 @@ public class PmcWorkbenchServiceImpl implements PmcWorkbenchService {
         overview.setShortages(buildShortageRows(plans, itemMap));
         // 与订单计划中心「待排产 / 待审核」列表一致：仅统计尚未生成生产计划的订单
         overview.setPendingReview(countWaitingOrders(overview.getPlans()));
+        if (factsOnly) {
+            overview.setRiskSummary(buildRiskSummary(overview.getPlans(), buildShortageTop(itemMap, availableByItem, plans)));
+            overview.setDataSources(List.of("pmc_production_plan", "pmc_requisition_order", "ord_customer_order", "inv_inventory"));
+            return overview;
+        }
         overview.setOutboundStats(buildOutboundStats(requisitions));
         List<PmcOutboundRowVO> outboundRows = buildOutboundRows(plans, reqByPlanId, itemMap, availableByItem);
         overview.setOutboundList(outboundRows);

@@ -23,6 +23,12 @@ const router = createRouter({
       redirect: '/workbench',
       children: [
         {
+          path: 'dify-workflows',
+          name: 'dify-workflows',
+          component: () => import('../pages/DifyWorkbenchPage.vue'),
+          meta: { title: 'Dify 工作流' }
+        },
+        {
           path: 'account/face',
           name: 'account-face',
           redirect: { name: 'account-profile', query: { tab: 'face' } }

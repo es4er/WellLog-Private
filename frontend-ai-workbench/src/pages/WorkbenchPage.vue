@@ -136,6 +136,7 @@ function selectModel(model) {
     </div>
     <section class="hero-copy">
       <h1>{{ timeGreeting }}，{{ displayName }}</h1>
+      <router-link to="/dify-workflows" class="dify-workflow-entry">查看 Dify 工作流编排 →</router-link>
     </section>
 
     <section class="mission-band">
@@ -231,3 +232,8 @@ function selectModel(model) {
     </section>
   </div>
 </template>
+
+<style scoped>
+.dify-workflow-entry { display: inline-block; margin-top: 12px; color: #188077; font-size: 14px; text-decoration: none; }
+.dify-workflow-entry:hover { text-decoration: underline; }
+</style>

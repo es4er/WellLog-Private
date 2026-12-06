@@ -33,6 +33,7 @@ export const adminNavGroups = [
 ]
 
 export const adminTopItems = [
+  { key: 'Dify 工作流', label: 'Dify 工作流', icon: 'agent' },
   { key: '工作台', label: '工作台', icon: 'home' },
   { key: '智能体工会', label: '智能体工会', icon: 'guild' }
 ]
