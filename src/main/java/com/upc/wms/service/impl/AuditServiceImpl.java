@@ -51,7 +51,7 @@ public class AuditServiceImpl implements AuditService {
      * @return 分页结果，含总数、总页数、当前页、记录列表
      */
     @Override
-    public PageResult<SysAuditLog> listLoginAudit(int page, int size, String result, String risk) {
+    public PageResult<SysAuditLog> listLoginAudit(int page, int size, String result, String risk, String method) {
         LambdaQueryWrapper<SysAuditLog> wrapper = new LambdaQueryWrapper<>();
         // object_type 存储业务分类，LOGIN 表示登录审计
         wrapper.eq(SysAuditLog::getObjectType, "LOGIN");
@@ -63,6 +63,10 @@ public class AuditServiceImpl implements AuditService {
             // before_json 为 JSON 字符串（如 "ABNORMAL"），用 JSON_UNQUOTE 比较纯文本
             // MySQL JSON_UNQUOTE 函数：提取 JSON 字符串中的纯文本值
             wrapper.apply("JSON_UNQUOTE(before_json) = {0}", risk.toUpperCase());
+        }
+        if (StringUtils.hasText(method)) {
+            // 登录方式通过 operation_type 区分：LOGIN（密码）/ FACE_LOGIN（人脸）
+            wrapper.eq(SysAuditLog::getOperationType, method.toUpperCase());
         }
 
         wrapper.orderByDesc(SysAuditLog::getOperatedAt); // 最新在前
@@ -117,6 +121,40 @@ public class AuditServiceImpl implements AuditService {
     }
 
     /**
+     * 分页查询人脸操作审计日志。
+     * 人脸操作审计的特征：objectType = "FACE_PROFILE"，operationType 区分
+     * FACE_ENROLL（登记/重录）与 FACE_DELETE（撤销/清除）。
+     */
+    @Override
+    public PageResult<SysAuditLog> listFaceAudit(int page, int size, String operationType, String result) {
+        LambdaQueryWrapper<SysAuditLog> wrapper = new LambdaQueryWrapper<>();
+        wrapper.eq(SysAuditLog::getObjectType, "FACE_PROFILE");
+
+        if (StringUtils.hasText(operationType)) {
+            wrapper.eq(SysAuditLog::getOperationType, operationType.toUpperCase());
+        }
+        if (StringUtils.hasText(result)) {
+            wrapper.eq(SysAuditLog::getOperationResult, result.toUpperCase());
+        }
+
+        wrapper.orderByDesc(SysAuditLog::getOperatedAt);
+
+        Page<SysAuditLog> mpPage = new Page<>(page, size);
+        Page<SysAuditLog> resultPage = sysAuditLogMapper.selectPage(mpPage, wrapper);
+
+        normalizeJsonTextFields(resultPage.getRecords());
+        fillUserInfo(resultPage.getRecords());
+        fillTargetUserInfo(resultPage.getRecords());
+
+        return PageResult.of(
+                resultPage.getTotal(),
+                resultPage.getPages(),
+                resultPage.getCurrent(),
+                resultPage.getRecords()
+        );
+    }
+
+    /**
      * 批量填充审计日志中的用户信息。
      * 审计日志只存 userId，展示时需要附带 userName 和 userCode。
      * 采用批量查询 + Map 映射，避免 N+1 查询问题。
@@ -143,6 +181,32 @@ public class AuditServiceImpl implements AuditService {
             if (user != null) {
                 log.setUserName(user.getUserName());
                 log.setUserCode(user.getUserCode());
+            }
+        }
+    }
+
+    /**
+     * 人脸操作审计中，填充目标账号（objectId）对应的账号编码。
+     * 人脸操作的 objectId 存的是被操作账号的 userId，展示时需要回填 targetUserCode。
+     */
+    private void fillTargetUserInfo(List<SysAuditLog> logs) {
+        if (logs == null || logs.isEmpty()) {
+            return;
+        }
+        Set<Long> targetIds = logs.stream()
+                .map(SysAuditLog::getObjectId)
+                .filter(id -> id != null && id != 0L)
+                .collect(Collectors.toSet());
+        if (targetIds.isEmpty()) {
+            return;
+        }
+        Map<Long, SysUser> userMap = sysUserMapper.selectBatchIds(targetIds).stream()
+                .filter(u -> u != null)
+                .collect(Collectors.toMap(SysUser::getUserId, u -> u, (a, b) -> a));
+        for (SysAuditLog log : logs) {
+            SysUser target = userMap.get(log.getObjectId());
+            if (target != null) {
+                log.setTargetUserCode(target.getUserCode());
             }
         }
     }

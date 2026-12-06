@@ -32,9 +32,10 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
     private static final String[] EXCLUDE_PATHS = {
             "/user/login",
             "/user/face/config",
+            "/user/face/status",
             "/user/face/login/challenge",
             "/user/face/login",
-            "/register",
+            "/register/**",
             "/swagger-ui/**",
             "/v3/api-docs/**",
             "/error",
@@ -94,7 +95,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
 
         String fingerprint = sessions.fingerprint(token);
         try {
-            if (!sessions.isAllowed(fingerprint, JwtUtil.isFaceSession(claims))) {
+            java.time.Instant issuedAt = claims.getIssuedAt() == null ? null : claims.getIssuedAt().toInstant();
+            if (!sessions.isAllowed(fingerprint, JwtUtil.isFaceSession(claims), userId, issuedAt)) {
                 writeError(response, ResultData.fail(ResultCode.TOKEN_ERROR));
                 return;
             }

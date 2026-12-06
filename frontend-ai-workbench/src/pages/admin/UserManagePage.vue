@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { apiDelete, apiGet, apiPost, apiPut, isFaceAuthEnabled } from '../../api'
+import { apiDelete, apiGet, apiPost, apiPut } from '../../api'
 import { useSession } from '../../composables/useSession'
 import { downloadCsv } from '../../utils/tableExport'
 
@@ -17,6 +17,7 @@ const error = ref('')
 const msg = ref('')
 const msgType = ref('')
 const faceEnabled = ref(false)
+const faceAvailable = ref(false)
 const faceDialog = ref(null)
 const faceAccount = ref(null)
 const faceProfile = ref(null)
@@ -383,7 +384,14 @@ onMounted(async () => {
     return
   }
   loadData()
-  faceEnabled.value = await isFaceAuthEnabled()
+  try {
+    const status = await apiGet('/user/face/status')
+    faceEnabled.value = status?.enabled === true
+    faceAvailable.value = status?.available === true
+  } catch {
+    faceEnabled.value = false
+    faceAvailable.value = false
+  }
 })
 </script>
 
@@ -497,7 +505,7 @@ onMounted(async () => {
                 <button type="button" class="admin-btn" :disabled="loading" @click="openEditUser(user)">
                   编辑
                 </button>
-                <button v-if="faceEnabled" type="button" class="admin-btn" :disabled="loading" @click="openFaceManagement(user)">
+                <button v-if="faceEnabled" type="button" class="admin-btn" :disabled="loading || !faceAvailable" :title="faceAvailable ? '' : '人脸识别服务暂不可用'" @click="openFaceManagement(user)">
                   人脸
                 </button>
                 <button

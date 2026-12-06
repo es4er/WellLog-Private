@@ -8,13 +8,14 @@ from pathlib import Path
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, FastAPI, Header, HTTPException, Path as PathParameter, Request, Response
-from pydantic import BaseModel, ConfigDict, StringConstraints, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError
 
 from download_models import model_directory
-from engine import CaptureError, FaceEngine, MAX_BASE64_LENGTH, MODEL_VERSION
+from engine import CaptureError, FaceEngine, MAX_BASE64_LENGTH, MAX_FRAMES, MODEL_VERSION
+from liveness import MIN_LIVENESS_FRAMES
 
 
-MAX_CAPTURE_BODY = 680_000
+MAX_CAPTURE_BODY = 4_000_000
 DEFAULT_VECTOR_DIR = Path(__file__).resolve().parent / "data" / "vectors"
 LOGGER = logging.getLogger("welllog.face")
 UserId = Annotated[int, PathParameter(gt=0, le=2**63 - 1)]
@@ -23,7 +24,7 @@ Frame = Annotated[str, StringConstraints(min_length=4, max_length=MAX_BASE64_LEN
 
 class Capture(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    frames: tuple[Frame]
+    frames: tuple[Frame, ...] = Field(min_length=MIN_LIVENESS_FRAMES, max_length=MAX_FRAMES)
 
 
 class Profile(BaseModel):

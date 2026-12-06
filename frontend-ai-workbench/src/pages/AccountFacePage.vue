@@ -42,13 +42,10 @@ function onCaptureState(state) {
     error.value = ''
     message.value = ''
   }
-  if (state === 'idle') password.value = ''
 }
 
 function requestEnrollment() {
-  const credentials = { password: password.value }
-  password.value = ''
-  return apiPost('/user/face/profile/challenge', credentials)
+  return apiPost('/user/face/profile/challenge', { password: password.value })
 }
 
 async function saveEnrollment(capture) {
@@ -146,7 +143,7 @@ onMounted(loadProfile)
 
       <div class="face-panel">
         <h2>{{ profile.enrolled ? '重录人脸' : '录入人脸' }}</h2>
-        <p class="panel-description">输入当前密码并确认同意后，开启摄像头拍摄一张正脸照。</p>
+        <p class="panel-description">输入当前密码并确认同意后，开启摄像头按提示完成眨眼、张嘴动作。</p>
         <FaceCamera
           :disabled="!password || !consent || deleting"
           :request-challenge="requestEnrollment"

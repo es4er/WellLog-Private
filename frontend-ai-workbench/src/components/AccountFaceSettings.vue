@@ -2,12 +2,14 @@
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { Check, CircleCheck, InfoFilled, Lock, RefreshRight, VideoCamera } from '@element-plus/icons-vue'
 import { ElMessage } from 'element-plus'
-import { apiDelete, apiGet, apiPost, apiPut, isFaceAuthEnabled } from '../api'
+import { apiDelete, apiGet, apiPost, apiPut } from '../api'
 import FaceCamera from './FaceCamera.vue'
 
 const profile = ref(null)
 const loading = ref(true)
 const enabled = ref(false)
+const available = ref(false)
+const checkedAt = ref('')
 const error = ref('')
 const feedback = ref('')
 const dialogOpen = ref(false)
@@ -30,9 +32,12 @@ async function loadProfile() {
   loading.value = true
   error.value = ''
   try {
-    enabled.value = await isFaceAuthEnabled()
+    const status = await apiGet('/user/face/status')
+    enabled.value = status?.enabled === true
+    available.value = status?.available === true
+    checkedAt.value = status?.checkedAt || ''
     if (disposed) return
-    if (!enabled.value) { profile.value = null; return }
+    if (!enabled.value || !available.value) { profile.value = null; return }
     const data = await apiGet('/user/face/profile')
     if (!disposed) profile.value = data
   } catch (cause) {
@@ -67,13 +72,10 @@ function clearCredentials() {
 
 function onCaptureState(state) {
   facePhase.value = state
-  if (state === 'idle') password.value = ''
 }
 
 function requestEnrollment() {
-  const credentials = { password: password.value }
-  password.value = ''
-  return apiPost('/user/face/profile/challenge', credentials)
+  return apiPost('/user/face/profile/challenge', { password: password.value })
 }
 
 async function saveEnrollment(capture) {
@@ -116,14 +118,15 @@ onBeforeUnmount(() => { disposed = true; clearCredentials() })
     <p v-if="feedback" class="account-feedback account-feedback--success" role="status"><Check aria-hidden="true" />{{ feedback }}</p>
     <p v-if="error" class="account-feedback account-feedback--error" role="alert">{{ error }}<button type="button" @click="loadProfile">重试</button></p>
     <p v-if="loading" class="account-loading" role="status">正在获取人脸录入状态…</p>
-    <div v-else-if="!enabled" class="face-unavailable"><InfoFilled aria-hidden="true" /><h3>人脸登录暂不可用</h3><p>平台尚未启用人脸服务，或服务暂时无法连接。你可以继续使用账号密码登录。</p><button class="account-button account-button--plain" type="button" @click="loadProfile">重新检查</button></div>
+    <div v-else-if="!enabled" class="face-unavailable"><InfoFilled aria-hidden="true" /><h3>人脸登录未启用</h3><p>平台尚未启用人脸服务。你可以继续使用账号密码登录。</p><button class="account-button account-button--plain" type="button" @click="loadProfile">重新检查</button></div>
+    <div v-else-if="!available" class="face-unavailable"><InfoFilled aria-hidden="true" /><h3>人脸服务暂不可用</h3><p>人脸识别服务暂时无法连接，请稍后重试。你可以继续使用账号密码登录。</p><small v-if="checkedAt" class="face-status-time">最近检查：{{ checkedAt.replace('T', ' ').substring(0, 19) }}</small><button class="account-button account-button--plain" type="button" @click="loadProfile">重新检查</button></div>
     <template v-else-if="profile">
       <div class="face-registration-card">
         <span class="face-registration-icon"><VideoCamera aria-hidden="true" /></span>
         <div><h3>人脸登录 <span class="face-registration-tag" :class="{ enrolled: profile.enrolled }">{{ profile.enrolled ? '已开启' : '未开启' }}</span></h3><p>{{ profile.enrolled ? '已录入你的人脸，下次可在登录页使用人脸验证。' : '录入你的人脸，通过人脸验证快速登录平台。' }}</p><small v-if="updatedLabel">最近录入：{{ updatedLabel }}</small></div>
       </div>
       <div class="face-settings-actions"><button type="button" class="account-button account-button--primary" @click="openDialog('enroll')"><RefreshRight v-if="profile.enrolled" aria-hidden="true" /><VideoCamera v-else aria-hidden="true" />{{ profile.enrolled ? '重新录入' : '录入人脸' }}</button><button v-if="profile.enrolled" type="button" class="account-button account-button--danger" @click="openDialog('revoke')">撤销人脸登录</button></div>
-      <div class="face-how-it-works"><h3>只需三步，完成录入</h3><ol><li><span>1</span><div><strong>确认身份</strong><p>输入当前账号密码</p></div></li><li><span>2</span><div><strong>拍摄正脸</strong><p>开启摄像头，拍摄一张正脸照</p></div></li><li><span>3</span><div><strong>完成录入</strong><p>下次即可使用人脸登录</p></div></li></ol></div>
+      <div class="face-how-it-works"><h3>只需三步，完成录入</h3><ol><li><span>1</span><div><strong>确认身份</strong><p>输入当前账号密码</p></div></li><li><span>2</span><div><strong>眨眼张嘴</strong><p>按提示眨眼并张合嘴巴完成活体验证</p></div></li><li><span>3</span><div><strong>完成录入</strong><p>下次即可使用人脸登录</p></div></li></ol></div>
       <div class="face-privacy-note"><CircleCheck aria-hidden="true" /><div><strong>你的信息，由你掌控</strong><p>人脸特征模板仅用于本平台登录，原始画面在处理后丢弃。你可以随时撤销登记，继续使用账号密码登录。</p></div></div>
     </template>
   </section>
@@ -185,6 +188,7 @@ onBeforeUnmount(() => { disposed = true; clearCredentials() })
 .face-unavailable > svg { width: 36px; height: 36px; color: #a6b896; }
 .face-unavailable h3 { font-size: 16px; font-weight: 500; }
 .face-unavailable p { font-size: 12px; line-height: 1.9; margin-bottom: 20px; }
+.face-status-time { display: block; margin: -12px 0 14px; font-size: 11px; color: #a2ad96; }
 .face-dialog-intro { margin: 0 0 20px; font-size: 12px; line-height: 1.9; color: #8b9981; }
 .face-dialog-consent { display: flex; align-items: flex-start; gap: 8px; margin: 16px 0 18px; font-size: 11px; line-height: 1.8; color: #87977c; }
 .face-dialog-consent input { flex: 0 0 14px; width: 14px; height: 14px; margin: 3px 0 0; accent-color: #50734c; }

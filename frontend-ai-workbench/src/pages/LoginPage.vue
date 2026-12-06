@@ -99,6 +99,8 @@ async function submitFaceLogin(capture) {
           <p v-if="loginError" class="login-error" role="alert">{{ loginError }}</p>
           <button class="login-submit" type="submit" :disabled="passwordPending">{{ passwordPending ? '登录中…' : '登录' }}</button>
 
+          <p class="login-register">还没有账号？<a href="/register" @click.prevent="router.push('/register')">注册账号</a></p>
+
           <div class="login-demo">
             <span>共享开发环境演示账号（点击自动填充）</span>
             <div class="demo-grid demo-grid--shared">
@@ -125,7 +127,7 @@ async function submitFaceLogin(capture) {
         </form>
 
         <div v-else>
-          <p class="login-sub">输入已录入人脸的账号，拍摄一张正脸照即可登录。</p>
+          <p class="login-sub">输入已录入人脸的账号，按提示完成眨眼、张嘴验证即可登录。</p>
           <label class="login-field">
             <span>账号</span>
             <input
@@ -142,7 +144,7 @@ async function submitFaceLogin(capture) {
             :request-challenge="requestFaceChallenge"
             :verify="submitFaceLogin"
             scanning
-            verify-label="拍摄正脸并登录"
+            verify-label="开始验证并登录"
             @state="facePhase = $event"
           />
           <p class="face-login-hint">首次使用请先用密码登录，点击右上角头像，在个人中心录入人脸。</p>
@@ -153,6 +155,23 @@ async function submitFaceLogin(capture) {
 </template>
 
 <style scoped>
+.login-register {
+  margin: 14px 0 0;
+  text-align: center;
+  color: #87938d;
+  font-size: 13px;
+}
+
+.login-register a {
+  color: #4b6a59;
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.login-register a:hover {
+  text-decoration: underline;
+}
+
 .demo-grid--shared {
   grid-template-columns: 1fr;
 }
