@@ -13,12 +13,14 @@ from starlette.exceptions import HTTPException
 from documents import validate_file
 from models import Models, Settings
 from knowledge_graph import KnowledgeGraph, Neo4jRepository
-from rag import KnowledgeEngine
+from rag import (KnowledgeEngine, answer_from_graph, answer_from_hybrid,
+                 contextualize, contextualize_graph_node)
 from storage import Identity, KnowledgeError, KnowledgeStore, ROLE_CODES
 
 
 Library = Literal["personal", "system", "role"]
 SearchLibrary = Literal["personal", "system", "role", "all"]
+RETRIEVAL_MODE = Literal["vector", "graph", "hybrid"]
 RoleCode = Literal["ADMIN", "PMC", "WAREHOUSE", "QUALITY", "INVENTORY", "WORKER"]
 MAX_QUESTION_LENGTH = 1200
 MAX_HISTORY_TURNS = 8
@@ -32,12 +34,37 @@ class HistoryTurn(BaseModel):
     content: str = Field(max_length=MAX_QUESTION_LENGTH)
 
 
+class GraphContext(BaseModel):
+    """图谱节点提问上下文。
+
+    nodeId 是唯一可信字段，服务端按当前身份和资料范围重新解析；
+    label / entityType / entityName / source 仅用于兼容展示和前端状态恢复。
+    """
+    model_config = ConfigDict(extra="forbid")
+    nodeId: str = Field(pattern=r"^(e|d):[0-9a-f]{32,64}$")
+    label: str | None = Field(default=None, max_length=200)
+    entityType: str | None = Field(default=None, max_length=40)
+    entityName: str | None = Field(default=None, max_length=200)
+    source: str | None = Field(default=None, max_length=40)
+
+
 class ChatRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
     library: SearchLibrary = "all"
+    retrievalMode: RETRIEVAL_MODE = "vector"
     roleCode: RoleCode | None = None
     history: list[HistoryTurn] = Field(default_factory=list, max_length=MAX_HISTORY_TURNS)
+    graphContext: GraphContext | None = None
+
+
+class GraphQueryRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    question: str = Field(min_length=1, max_length=MAX_QUESTION_LENGTH)
+    library: SearchLibrary = "all"
+    roleCode: RoleCode | None = None
+    hops: int = Field(default=1, ge=0, le=2)
+    limit: int = Field(default=64, ge=1, le=300)
 
 
 class BoundedRequest:
@@ -72,6 +99,18 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
     store = KnowledgeStore(settings.db_path)
     engine = KnowledgeEngine(store, models or Models(settings))
     graph = KnowledgeGraph(store, graph_repository if graph_repository is not None else Neo4jRepository.from_env())
+
+    # 启动时一次性缓存 Neo4j 健康状态（轻量级连通性探测）。
+    # 避免每次请求都建立事务，改为在后台一次性探测并缓存结果。
+    _graph_health_cache: dict = {"ready": False, "detail": "未初始化"}
+    try:
+        repo = graph.repository
+        if repo is not None:
+            with repo.session() as session:
+                session.run("RETURN 1")
+            _graph_health_cache = {"ready": True, "detail": "Neo4j 连接正常"}
+    except Exception as e:
+        _graph_health_cache = {"ready": False, "detail": f"Neo4j 探测失败: {e}"}
 
     @asynccontextmanager
     async def lifespan(_app):
@@ -112,7 +151,7 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
 
     @app.get("/health")
     def health():
-        return {"status": "ok"}
+        return {"status": "ok", "graphHealth": _graph_health_cache["ready"], "graphDetail": _graph_health_cache["detail"]}
 
     @app.get("/settings")
     def settings_route(identity: Identity = Depends(authorized_identity)):
@@ -125,6 +164,8 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
             "availableRoleCodes": ROLE_CODES if identity.is_admin else identity.roles,
             "canManageRoleDocuments": identity.is_admin,
             "graphEnabled": graph.repository is not None,
+            "graphHealth": _graph_health_cache["ready"],
+            "graphDetail": _graph_health_cache["detail"],
         }
 
     @app.get("/graph")
@@ -134,6 +175,14 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
                         limit: int = Query(160, ge=20, le=300),
                         identity: Identity = Depends(authorized_identity)):
         return graph.view(identity, library, roleCode, q, documentId, limit)
+
+    @app.post("/graph/query")
+    def graph_query(payload: GraphQueryRequest, identity: Identity = Depends(authorized_identity)):
+        """B1：自然语言问题 → 授权子图内的实体/关系路径检索（不调用大模型）。"""
+        if graph.repository is None:
+            raise KnowledgeError(503, "知识图谱尚未启用。")
+        return graph.query(identity, payload.library, payload.roleCode,
+                           payload.question.strip(), payload.hops, payload.limit)
 
     @app.get("/documents")
     def documents(library: SearchLibrary = "all", roleCode: RoleCode | None = None,
@@ -186,7 +235,11 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
     @app.delete("/documents/{document_id}", status_code=204)
     def delete(document_id: str, identity: Identity = Depends(authorized_identity)):
         store.delete(identity, document_id)
-        return Response(status_code=204)
+        # 资料已在同一事务中删除并登记图谱清理任务；这里立即尝试一次，
+        # 失败时任务保留，由 graph worker 周期性重试。
+        cleaned = graph.delete_document(document_id)
+        return Response(status_code=204,
+                        headers={"X-Graph-Cleanup": "done" if cleaned else "pending"})
 
     @app.post("/documents/{document_id}/retry", status_code=202)
     def retry(document_id: str, identity: Identity = Depends(authorized_identity)):
@@ -199,6 +252,44 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
         question = payload.question.strip()
         if not question:
             raise KnowledgeError(400, "请输入要查询的问题。")
-        return engine.chat(identity, payload.library, question, payload.history, payload.roleCode)
+        retrieval_mode = payload.retrievalMode
+
+        # 节点上下文对三种模式统一解析：只信任服务端重新解析的 nodeId；
+        # 批次节点与问题显式批次冲突时明确拒绝，避免静默混用。
+        base_question = contextualize(question, payload.history)
+        node_id = payload.graphContext.nodeId if payload.graphContext else None
+        node, contextualized, start_nodes = contextualize_graph_node(
+            graph, identity, payload.library, payload.roleCode, question,
+            base_question, node_id)
+
+        if retrieval_mode == "graph":
+            # GraphRAG：仅使用 B1 图谱检索结果，绝不触发向量检索。
+            # 图谱不可用时 graph.query 会抛 KnowledgeError(503)，在此明确透传。
+            if graph.repository is None:
+                raise KnowledgeError(503, "知识图谱尚未启用，无法进行图谱检索。")
+            graph_result = graph.query(identity, payload.library, payload.roleCode,
+                                       contextualized, hops=2, start_nodes=start_nodes)
+            return answer_from_graph(store, engine.models, identity, question, graph_result,
+                                     contextualized_question=contextualized,
+                                     verification_question=question if node is not None else None)
+        if retrieval_mode == "hybrid":
+            # HybridRAG：双路独立检索 + RRF 融合；不修改 Vector/Graph 单独模式。
+            result = answer_from_hybrid(store, engine, graph, identity, payload.library,
+                                        payload.roleCode, question, contextualized,
+                                        start_nodes=start_nodes,
+                                        verification_question=question if node is not None else None)
+            # 两路检索均不可用：通过现有 KnowledgeError 异常机制返回真正的 HTTP 503。
+            # 单路不可用（partial）与两路成功但无证据（insufficient_evidence）保持原行为。
+            if result.get("status") == "unavailable":
+                raise KnowledgeError(503, result.get("message") or "向量与图谱检索均不可用。")
+            return result
+        # vector 模式（含缺省）只使用向量检索得到的文档证据；节点上下文仅用于
+        # 消解查询对象和批次约束，不把图谱关系加入回答上下文或引用列表。
+        if node is not None:
+            return engine.chat(identity, payload.library, question, [],
+                               payload.roleCode, retrieval_mode,
+                               retrieval_question=contextualized)
+        return engine.chat(identity, payload.library, question, payload.history, payload.roleCode,
+                           retrieval_mode)
 
     return app

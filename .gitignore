@@ -40,7 +40,12 @@ build/
 .venv/
 .npm-cache/
 __pycache__/
+.pytest_cache/
+*.log
 light-inspection-service/uploads/*
 light-inspection-service/results/*
 light-inspection-service/heatmap/*
 light-inspection-service/pending_inspection/*
+
+### Local database backups ###
+wms_db_pre_pmc_backup.sql
