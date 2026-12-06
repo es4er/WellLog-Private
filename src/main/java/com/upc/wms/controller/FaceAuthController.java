@@ -19,6 +19,7 @@ import com.upc.wms.service.face.FaceConsentService;
 import com.upc.wms.service.face.FaceReEnrollService;
 import com.upc.wms.service.face.FaceServiceClient;
 import com.upc.wms.service.face.FaceServiceClient.Profile;
+import com.upc.wms.service.face.FaceStatsService;
 import com.upc.wms.service.face.LoginSessionStore;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.RequiredArgsConstructor;
@@ -58,6 +59,7 @@ public class FaceAuthController {
     private final ObjectMapper mapper;
     private final FaceConsentService consents;
     private final FaceReEnrollService reEnrolls;
+    private final FaceStatsService stats;
 
     @GetMapping("/config")
     public Result<Map<String, Boolean>> config() {
@@ -70,6 +72,13 @@ public class FaceAuthController {
         boolean enabled = settings.enabled();
         boolean available = enabled && settings.serviceKey().length() >= 32 && engine.healthy();
         return Result.success(new FaceStatus(enabled, available, LocalDateTime.now().toString()));
+    }
+
+    /** 人脸模块运行统计（管理员看板）：登记覆盖率、待重录数量、失败趋势。 */
+    @GetMapping("/stats")
+    public Result<FaceStatsService.FaceStats> stats(@RequestAttribute("userId") Long userId) {
+        requireAdmin(userId);
+        return Result.success(stats.stats());
     }
 
     @PostMapping(value = "/login/challenge", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -95,7 +104,7 @@ public class FaceAuthController {
         try {
             state.consume(capture.challengeId(), binding);
             validateFrames(capture.frames());
-            if (!enabled(user) || !engine.matches(user, capture.frames())) {
+            if (!enabled(user) || !consents.isEnabled(user.getUserId()) || !engine.matches(user, capture.frames())) {
                 throw new BusinessException(400, "人脸核验未通过，请重试或使用密码登录");
             }
             LoginResponse login = users.loginWithVerifiedFace(user.getUserId());
@@ -114,6 +123,24 @@ public class FaceAuthController {
         SysUser user = requireActiveUser(userId);
         Profile profile = engine.profile(user);
         return Result.success(profileStatus(profile, consents.find(userId)));
+    }
+
+    /** 人脸登录自主开关：暂停/恢复人脸登录（模板保留），需本人确认密码。 */
+    @PostMapping(value = "/enabled", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Result<Void> setEnabled(@RequestAttribute("userId") Long userId, HttpServletRequest request) {
+        requireEnabled();
+        state.limit("profile:enabled:" + userId, 8);
+        SysUser user = requireActiveUser(userId);
+        Toggle toggle = read(request, Toggle.class, MAX_CREDENTIAL_BYTES);
+        users.confirmPassword(userId, toggle.password());
+        boolean target = Boolean.TRUE.equals(toggle.enabled());
+        consents.setEnabled(userId, target);
+        if (!target) {
+            sessions.revokeAllFaceSessions(userId);
+        }
+        audit(request, user, userId, target ? "FACE_ENABLE" : "FACE_PAUSE", TYPE_FACE_PROFILE, "SUCCESS",
+                target ? "恢复人脸登录" : "暂停人脸登录");
+        return Result.success();
     }
 
     @PostMapping(value = "/profile/challenge", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -320,7 +347,9 @@ public class FaceAuthController {
                 consent.getPurpose(),
                 consent.getConsentedAt() == null ? null : consent.getConsentedAt().toString(),
                 consent.getRevokedAt() == null ? null : consent.getRevokedAt().toString());
-        return new ProfileStatus(profile.enrolled(), profile.updatedAt(), info);
+        boolean enabled = consent != null && consent.getRevokedAt() == null
+                && !Integer.valueOf(0).equals(consent.getEnabled());
+        return new ProfileStatus(profile.enrolled(), profile.updatedAt(), enabled, info);
     }
 
     private <T> T read(HttpServletRequest request, Class<T> type, int maxBytes) {
@@ -368,8 +397,9 @@ public class FaceAuthController {
     private record LoginCapture(String userCode, String challengeId, List<String> frames) {}
     private record Enrollment(String challengeId, List<String> frames, Boolean consent) {}
     private record Reason(String reason) {}
+    private record Toggle(String password, Boolean enabled) {}
     public record ConsentInfo(String version, String purpose, String consentedAt, String revokedAt) {}
-    public record ProfileStatus(boolean enrolled, String updatedAt, ConsentInfo consent) {}
+    public record ProfileStatus(boolean enrolled, String updatedAt, boolean enabled, ConsentInfo consent) {}
     public record FaceStatus(boolean enabled, boolean available, String checkedAt) {}
     public record ReEnrollStatus(boolean required, String reason, String createdAt) {}
 }

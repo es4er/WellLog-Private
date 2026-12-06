@@ -1,6 +1,7 @@
 package com.upc.wms.service.face;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.upc.wms.common.BusinessException;
 import com.upc.wms.entity.FaceConsent;
 import com.upc.wms.mapper.FaceConsentMapper;
 import lombok.RequiredArgsConstructor;
@@ -28,7 +29,7 @@ public class FaceConsentService {
 
     private final FaceConsentMapper mapper;
 
-    /** 录入/重录成功后记录本次授权（覆盖旧版本，清除撤回标记）。 */
+    /** 录入/重录成功后记录本次授权（覆盖旧版本，清除撤回标记，恢复允许登录）。 */
     public void recordConsent(Long userId) {
         FaceConsent existing = find(userId);
         LocalDateTime now = LocalDateTime.now();
@@ -38,6 +39,7 @@ public class FaceConsentService {
             consent.setConsentVersion(CONSENT_VERSION);
             consent.setPurpose(PURPOSE);
             consent.setConsentedAt(now);
+            consent.setEnabled(1);
             mapper.insert(consent);
         } else {
             // 显式 set 撤回标记为 null（updateById 默认忽略 null 字段，用字符串列名 UpdateWrapper 强制清除）
@@ -46,7 +48,8 @@ public class FaceConsentService {
                     .set("consent_version", CONSENT_VERSION)
                     .set("purpose", PURPOSE)
                     .set("consented_at", now)
-                    .set("revoked_at", null));
+                    .set("revoked_at", null)
+                    .set("enabled", 1));
         }
     }
 
@@ -57,6 +60,24 @@ public class FaceConsentService {
             existing.setRevokedAt(LocalDateTime.now());
             mapper.updateById(existing);
         }
+    }
+
+    /** 设置人脸登录自主开关（暂停/恢复），仅变更 enabled，模板保留。 */
+    public void setEnabled(Long userId, boolean enabled) {
+        FaceConsent existing = find(userId);
+        if (existing == null || existing.getRevokedAt() != null) {
+            throw new BusinessException(404, "尚未登记人脸");
+        }
+        mapper.update(null, new com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper<FaceConsent>()
+                .eq("user_id", userId)
+                .set("enabled", enabled ? 1 : 0));
+    }
+
+    /** 判断账号当前是否允许人脸登录（未登记、已撤回或已暂停均返回 false）。 */
+    public boolean isEnabled(Long userId) {
+        FaceConsent existing = find(userId);
+        return existing != null && existing.getRevokedAt() == null
+                && !Integer.valueOf(0).equals(existing.getEnabled());
     }
 
     /** 查询账号当前的授权记录；未登记过返回 null。 */

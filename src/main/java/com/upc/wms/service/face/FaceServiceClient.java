@@ -104,6 +104,8 @@ public class FaceServiceClient {
                 case "FACE_MULTIPLE_FACES" -> "画面中只能有一张人脸";
                 case "FACE_TOO_SMALL" -> "请靠近摄像头";
                 case "FACE_CENTER_REQUIRED" -> "请正对摄像头拍摄正脸照片";
+                case "FACE_TOO_DARK" -> "光线过暗，请调整到光线充足的环境";
+                case "FACE_BLURRY" -> "画面模糊，请保持稳定并靠近摄像头";
                 case "FACE_LIVENESS_FRAMES" -> "请保持摄像头开启并完成眨眼、张嘴动作";
                 case "FACE_LIVENESS_BLINK" -> "未检测到眨眼，请眨一下眼睛后重试";
                 case "FACE_LIVENESS_MOUTH" -> "未检测到张嘴，请张合一下嘴巴后重试";

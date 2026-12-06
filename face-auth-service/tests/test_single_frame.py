@@ -28,12 +28,14 @@ class CaptureTests(unittest.TestCase):
         self.engine.liveness.assess.return_value = self.image
         with patch('engine.decode_frame', return_value=self.image) as decode, \
                 patch.object(self.engine, '_detect', return_value=landmarks(0)) as detect, \
+                patch.object(self.engine, '_check_quality') as quality, \
                 patch.object(self.engine, '_embedding', return_value=self.vector) as embedding:
             result = self.engine._capture(frames)
             np.testing.assert_array_equal(result, self.vector)
             self.assertEqual(decode.call_count, len(frames))
             self.engine.liveness.assess.assert_called_once()
             detect.assert_called_once_with(self.image)
+            quality.assert_called_once()
             embedding.assert_called_once()
 
     def test_sideways_face_is_still_rejected_after_liveness(self):
@@ -75,6 +77,21 @@ class CaptureTests(unittest.TestCase):
         with patch.object(self.engine, '_capture', return_value=self.vector), \
                 patch.object(self.engine, '_record', return_value=None):
             self.assertFalse(self.engine.verify(123, ('front',)))
+
+    def test_quality_rejects_dark_image(self):
+        dark = np.zeros((320, 320, 3), dtype=np.uint8)
+        with self.assertRaisesRegex(CaptureError, 'FACE_TOO_DARK'):
+            self.engine._check_quality(dark, landmarks(0))
+
+    def test_quality_rejects_blurry_image(self):
+        flat = np.full((320, 320, 3), 160, dtype=np.uint8)
+        with self.assertRaisesRegex(CaptureError, 'FACE_BLURRY'):
+            self.engine._check_quality(flat, landmarks(0))
+
+    def test_quality_accepts_textured_bright_image(self):
+        rng = np.random.default_rng(42)
+        textured = rng.integers(0, 255, (320, 320, 3), dtype=np.uint8)
+        self.engine._check_quality(textured, landmarks(0))
 
     def test_enrollment_stores_the_single_frontal_vector(self):
         self.engine.database = Mock()

@@ -11,7 +11,7 @@ ON DUPLICATE KEY UPDATE system_name = VALUES(system_name);
 
 INSERT INTO md_uom (uom_id, uom_code, uom_name, precision_scale) VALUES
 (1, 'SET', '套', 3),
-(2, 'PCS', '件', 3)
+(9001, 'PCS', '件', 0)
 ON DUPLICATE KEY UPDATE uom_name = VALUES(uom_name);
 
 INSERT INTO md_item_category (category_id, parent_id, category_code, category_name) VALUES
@@ -41,10 +41,10 @@ INSERT INTO md_item (item_id, item_code, item_name, category_id, uom_id, item_ty
 (2, 'P-CONN', '井下连接器模块', 1, 1, 'PRODUCT', 'ENABLED'),
 (3, 'P-SEAL', '高温密封组件', 1, 1, 'PRODUCT', 'ENABLED'),
 (4, 'P-EXPROOF', '防爆接插件总成', 1, 1, 'PRODUCT', 'ENABLED'),
-(5, 'M-SEAL-RING', '高温密封圈', 2, 2, 'MATERIAL', 'ENABLED'),
-(6, 'M-EXPROOF', '防爆接插件', 2, 2, 'MATERIAL', 'ENABLED'),
-(7, 'M-HV-CONN', '耐高压连接器', 2, 2, 'MATERIAL', 'ENABLED'),
-(8, 'M-PROBE-SHELL', '测井探头外壳', 2, 2, 'MATERIAL', 'ENABLED')
+(5, 'M-SEAL-RING', '高温密封圈', 2, 9001, 'MATERIAL', 'ENABLED'),
+(6, 'M-EXPROOF', '防爆接插件', 2, 9001, 'MATERIAL', 'ENABLED'),
+(7, 'M-HV-CONN', '耐高压连接器', 2, 9001, 'MATERIAL', 'ENABLED'),
+(8, 'M-PROBE-SHELL', '测井探头外壳', 2, 9001, 'MATERIAL', 'ENABLED')
 ON DUPLICATE KEY UPDATE item_name = VALUES(item_name);
 
 INSERT INTO md_batch (batch_id, item_id, batch_no, quality_status) VALUES

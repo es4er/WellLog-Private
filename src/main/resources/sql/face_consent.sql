@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS `face_consent` (
   `purpose` varchar(255) NOT NULL COMMENT '采集用途',
   `consented_at` datetime NOT NULL COMMENT '授权时间',
   `revoked_at` datetime DEFAULT NULL COMMENT '撤回时间（NULL=未撤回）',
+  `enabled` tinyint NOT NULL DEFAULT 1 COMMENT '人脸登录自主开关：1=允许，0=暂停',
   `created_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP COMMENT '创建时间',
   `updated_at` datetime NOT NULL DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP COMMENT '更新时间',
   PRIMARY KEY (`consent_id`),

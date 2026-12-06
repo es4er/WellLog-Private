@@ -167,7 +167,9 @@ function faceTypeLabel(type) {
   return {
     FACE_ENROLL: '登记/重录',
     FACE_DELETE: '撤销/清除',
-    FACE_REENROLL: '要求重录'
+    FACE_REENROLL: '要求重录',
+    FACE_PAUSE: '暂停登录',
+    FACE_ENABLE: '恢复登录'
   }[type] || type || '-'
 }
 

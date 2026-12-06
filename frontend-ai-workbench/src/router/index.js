@@ -243,6 +243,11 @@ const router = createRouter({
           component: () => import('../pages/admin/LoginAuditPage.vue')
         },
         {
+          path: 'admin/face-monitor',
+          name: 'admin-face-monitor',
+          component: () => import('../pages/admin/FaceMonitorPage.vue')
+        },
+        {
           path: 'admin/api-monitor',
           name: 'admin-api-monitor',
           component: () => import('../pages/admin/ApiMonitorPage.vue')

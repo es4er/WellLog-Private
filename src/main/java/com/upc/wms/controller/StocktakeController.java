@@ -102,12 +102,12 @@ public class StocktakeController {
     }
 
     @PostMapping("/adjustment/manual")
-    public Result<List<InvAdjustmentLine>> createManualAdjustment(@RequestBody Map<String, Object> body) {
+    public Result<List<InvAdjustmentLine>> createManualAdjustment(@RequestAttribute("userId") Long userId,
+                                                                  @RequestBody Map<String, Object> body) {
         String reason = (String) body.getOrDefault("reason", "手动调整");
-        Long createdBy = body.get("createdBy") != null ? Long.valueOf(body.get("createdBy").toString()) : null;
         @SuppressWarnings("unchecked")
         List<Map<String, Object>> lines = (List<Map<String, Object>>) body.get("lines");
-        return Result.success(stocktakeService.createAdjustmentManually(reason, lines, createdBy));
+        return Result.success(stocktakeService.createAdjustmentManually(reason, lines, userId));
     }
 
     @GetMapping("/adjustment/list")

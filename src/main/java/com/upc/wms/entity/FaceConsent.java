@@ -28,6 +28,8 @@ public class FaceConsent {
     private LocalDateTime consentedAt;
     /** 撤回时间（null 表示未撤回） */
     private LocalDateTime revokedAt;
+    /** 人脸登录自主开关：1=允许登录，0=暂停（模板仍保留，可恢复） */
+    private Integer enabled;
     private LocalDateTime createdAt;
     private LocalDateTime updatedAt;
 }
