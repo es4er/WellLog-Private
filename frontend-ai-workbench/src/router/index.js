@@ -11,6 +11,12 @@ const router = createRouter({
       meta: { guest: true }
     },
     {
+      path: '/register',
+      name: 'register',
+      component: () => import('../pages/RegisterPage.vue'),
+      meta: { guest: true }
+    },
+    {
       path: '/',
       component: () => import('../layouts/HomeLayout.vue'),
       meta: { requiresAuth: true },

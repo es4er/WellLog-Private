@@ -6,6 +6,8 @@ import com.upc.wms.agent.core.AgentDataUtils;
 import com.upc.wms.common.BusinessException;
 import com.upc.wms.common.Result;
 import com.upc.wms.dto.LoginResponse;
+import com.upc.wms.entity.FaceConsent;
+import com.upc.wms.entity.FaceReEnroll;
 import com.upc.wms.entity.SysAuditLog;
 import com.upc.wms.entity.SysUser;
 import com.upc.wms.filter.JwtAuthenticationFilter;
@@ -13,6 +15,8 @@ import com.upc.wms.service.UserService;
 import com.upc.wms.service.face.FaceAuthSettings;
 import com.upc.wms.service.face.FaceAuthState;
 import com.upc.wms.service.face.FaceAuthState.Challenge;
+import com.upc.wms.service.face.FaceConsentService;
+import com.upc.wms.service.face.FaceReEnrollService;
 import com.upc.wms.service.face.FaceServiceClient;
 import com.upc.wms.service.face.FaceServiceClient.Profile;
 import com.upc.wms.service.face.LoginSessionStore;
@@ -23,6 +27,7 @@ import org.springframework.http.MediaType;
 import org.springframework.web.bind.annotation.*;
 
 import java.io.IOException;
+import java.time.LocalDateTime;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,19 +37,39 @@ import java.util.Map;
 @RequiredArgsConstructor
 @Slf4j
 public class FaceAuthController {
-    private static final int MAX_CAPTURE_BYTES = 680_000;
+    private static final int MAX_CAPTURE_BYTES = 4_000_000;
     private static final int MAX_BASE64_FRAME_LENGTH = 666_668;
     private static final int MAX_CREDENTIAL_BYTES = 4096;
+    /** 活体检测：连续采集帧数范围（眨眼 + 张嘴动作挑战）。 */
+    private static final int MIN_LIVENESS_FRAMES = 6;
+    private static final int MAX_LIVENESS_FRAMES = 30;
+    /** 人脸操作审计事件类型（objectType=FACE_PROFILE，operationType 区分动作） */
+    private static final String OP_FACE_ENROLL = "FACE_ENROLL";
+    private static final String OP_FACE_DELETE = "FACE_DELETE";
+    private static final String TYPE_FACE_PROFILE = "FACE_PROFILE";
+    /** 人脸登录审计事件类型（objectType=LOGIN，operationType 区分登录方式） */
+    private static final String OP_FACE_LOGIN = "FACE_LOGIN";
+    private static final String TYPE_LOGIN = "LOGIN";
     private final FaceAuthSettings settings;
     private final FaceAuthState state;
     private final FaceServiceClient engine;
     private final LoginSessionStore sessions;
     private final UserService users;
     private final ObjectMapper mapper;
+    private final FaceConsentService consents;
+    private final FaceReEnrollService reEnrolls;
 
     @GetMapping("/config")
     public Result<Map<String, Boolean>> config() {
         return Result.success(Map.of("enabled", settings.enabled()));
+    }
+
+    /** 人脸服务状态（登录页/个人中心/管理员页面共用），无需登录。 */
+    @GetMapping("/status")
+    public Result<FaceStatus> status() {
+        boolean enabled = settings.enabled();
+        boolean available = enabled && settings.serviceKey().length() >= 32 && engine.healthy();
+        return Result.success(new FaceStatus(enabled, available, LocalDateTime.now().toString()));
     }
 
     @PostMapping(value = "/login/challenge", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -74,19 +99,21 @@ public class FaceAuthController {
                 throw new BusinessException(400, "人脸核验未通过，请重试或使用密码登录");
             }
             LoginResponse login = users.loginWithVerifiedFace(user.getUserId());
-            sessions.activateFaceSession(login.getToken());
-            audit(request, user, user.getUserId(), "LOGIN", "LOGIN", "SUCCESS", "人脸登录成功");
+            sessions.activateFaceSession(login.getToken(), user.getUserId());
+            audit(request, user, user.getUserId(), OP_FACE_LOGIN, TYPE_LOGIN, "SUCCESS", "人脸登录成功");
             return Result.success(login);
         } catch (BusinessException e) {
-            audit(request, user, user == null ? null : user.getUserId(), "LOGIN", "LOGIN", "FAIL", "人脸登录未通过");
+            audit(request, user, user == null ? null : user.getUserId(), OP_FACE_LOGIN, TYPE_LOGIN, "FAIL", "人脸登录未通过");
             throw e;
         }
     }
 
     @GetMapping("/profile")
-    public Result<Profile> profile(@RequestAttribute("userId") Long userId) {
+    public Result<ProfileStatus> profile(@RequestAttribute("userId") Long userId) {
         requireEnabled();
-        return Result.success(engine.profile(requireActiveUser(userId)));
+        SysUser user = requireActiveUser(userId);
+        Profile profile = engine.profile(user);
+        return Result.success(profileStatus(profile, consents.find(userId)));
     }
 
     @PostMapping(value = "/profile/challenge", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -113,9 +140,17 @@ public class FaceAuthController {
         }
         state.consume(capture.challengeId(), profileBinding(userId, session));
         validateFrames(capture.frames());
-        Profile profile = engine.enroll(user, capture.frames());
-        audit(request, user, userId, "FACE_ENROLL", "FACE_PROFILE", "SUCCESS", "本人录入或更新人脸特征");
-        return Result.success(profile);
+        try {
+            Profile profile = engine.enroll(user, capture.frames());
+            recordConsent(userId);
+            clearReEnroll(userId);
+            sessions.revokeAllFaceSessions(userId);
+            audit(request, user, userId, OP_FACE_ENROLL, TYPE_FACE_PROFILE, "SUCCESS", "本人录入或更新人脸特征");
+            return Result.success(profile);
+        } catch (BusinessException e) {
+            audit(request, user, userId, OP_FACE_ENROLL, TYPE_FACE_PROFILE, "FAIL", "人脸录入或更新失败");
+            throw e;
+        }
     }
 
     @DeleteMapping(value = "/profile", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -125,8 +160,15 @@ public class FaceAuthController {
         String password = read(request, Password.class, MAX_CREDENTIAL_BYTES).password();
         users.confirmPassword(userId, password);
         SysUser user = requireActiveUser(userId);
-        engine.delete(user);
-        audit(request, user, userId, "FACE_DELETE", "FACE_PROFILE", "SUCCESS", "本人撤销人脸特征");
+        try {
+            engine.delete(user);
+        } catch (BusinessException e) {
+            audit(request, user, userId, OP_FACE_DELETE, TYPE_FACE_PROFILE, "FAIL", "本人撤销人脸特征失败");
+            throw e;
+        }
+        revokeConsent(userId);
+        sessions.revokeAllFaceSessions(userId);
+        audit(request, user, userId, OP_FACE_DELETE, TYPE_FACE_PROFILE, "SUCCESS", "本人撤销人脸特征");
         return Result.success();
     }
 
@@ -144,8 +186,44 @@ public class FaceAuthController {
                                    HttpServletRequest request) {
         requireEnabled();
         SysUser admin = requireAdmin(operator);
-        engine.delete(requireTarget(target));
-        audit(request, admin, target, "FACE_DELETE", "FACE_PROFILE", "SUCCESS", "管理员清除人脸登记");
+        try {
+            engine.delete(requireTarget(target));
+        } catch (BusinessException e) {
+            audit(request, admin, target, OP_FACE_DELETE, TYPE_FACE_PROFILE, "FAIL", "管理员清除人脸登记失败");
+            throw e;
+        }
+        revokeConsent(target);
+        sessions.revokeAllFaceSessions(target);
+        audit(request, admin, target, OP_FACE_DELETE, TYPE_FACE_PROFILE, "SUCCESS", "管理员清除人脸登记");
+        return Result.success();
+    }
+
+    /** 用户查询自己当前待处理的重录要求（下次进入系统时的提示）。 */
+    @GetMapping("/reenroll")
+    public Result<ReEnrollStatus> reenroll(@RequestAttribute("userId") Long userId) {
+        requireEnabled();
+        requireActiveUser(userId);
+        FaceReEnroll pending = reEnrolls.current(userId);
+        return Result.success(new ReEnrollStatus(
+                pending != null,
+                pending == null ? null : pending.getReason(),
+                pending == null ? null : pending.getCreatedAt() == null ? null : pending.getCreatedAt().toString()));
+    }
+
+    /** 管理员要求某账号重新录入人脸（填写原因）。 */
+    @PostMapping(value = "/admin/{userId}/require-reenroll", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Result<Void> requireReenroll(@RequestAttribute("userId") Long operator,
+                                        @PathVariable("userId") long target,
+                                        HttpServletRequest request) {
+        requireEnabled();
+        SysUser admin = requireAdmin(operator);
+        requireTarget(target);
+        String reason = read(request, Reason.class, MAX_CREDENTIAL_BYTES).reason();
+        if (reason == null || reason.isBlank() || reason.strip().length() > 255) {
+            throw new BusinessException(400, "请填写重录原因");
+        }
+        reEnrolls.require(target, reason.strip());
+        audit(request, admin, target, "FACE_REENROLL", TYPE_FACE_PROFILE, "SUCCESS", "管理员要求重新录入人脸");
         return Result.success();
     }
 
@@ -205,11 +283,44 @@ public class FaceAuthController {
     }
 
     private void validateFrames(List<String> frames) {
-        if (frames == null || frames.size() != 1
+        if (frames == null || frames.size() < MIN_LIVENESS_FRAMES || frames.size() > MAX_LIVENESS_FRAMES
                 || frames.stream().anyMatch(frame -> frame == null || frame.isBlank()
                         || frame.length() > MAX_BASE64_FRAME_LENGTH)) {
-            throw new BusinessException(400, "请拍摄一张清晰的正脸照片");
+            throw new BusinessException(400, "请完成眨眼和张嘴动作后重试");
         }
+    }
+
+    private void recordConsent(Long userId) {
+        try {
+            consents.recordConsent(userId);
+        } catch (RuntimeException e) {
+            log.warn("写入人脸授权记录失败，用户 ID {}", userId);
+        }
+    }
+
+    private void revokeConsent(Long userId) {
+        try {
+            consents.revokeConsent(userId);
+        } catch (RuntimeException e) {
+            log.warn("写入人脸撤回记录失败，用户 ID {}", userId);
+        }
+    }
+
+    private void clearReEnroll(Long userId) {
+        try {
+            reEnrolls.clear(userId);
+        } catch (RuntimeException e) {
+            log.warn("解除人脸重录要求失败，用户 ID {}", userId);
+        }
+    }
+
+    private ProfileStatus profileStatus(Profile profile, FaceConsent consent) {
+        ConsentInfo info = consent == null ? null : new ConsentInfo(
+                consent.getConsentVersion(),
+                consent.getPurpose(),
+                consent.getConsentedAt() == null ? null : consent.getConsentedAt().toString(),
+                consent.getRevokedAt() == null ? null : consent.getRevokedAt().toString());
+        return new ProfileStatus(profile.enrolled(), profile.updatedAt(), info);
     }
 
     private <T> T read(HttpServletRequest request, Class<T> type, int maxBytes) {
@@ -256,4 +367,9 @@ public class FaceAuthController {
     private record Password(String password) {}
     private record LoginCapture(String userCode, String challengeId, List<String> frames) {}
     private record Enrollment(String challengeId, List<String> frames, Boolean consent) {}
+    private record Reason(String reason) {}
+    public record ConsentInfo(String version, String purpose, String consentedAt, String revokedAt) {}
+    public record ProfileStatus(boolean enrolled, String updatedAt, ConsentInfo consent) {}
+    public record FaceStatus(boolean enabled, boolean available, String checkedAt) {}
+    public record ReEnrollStatus(boolean required, String reason, String createdAt) {}
 }

@@ -16,6 +16,7 @@ import org.springframework.web.socket.handler.ConcurrentWebSocketSessionDecorato
 import org.springframework.web.socket.handler.TextWebSocketHandler;
 
 import java.io.IOException;
+import java.time.Instant;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -121,7 +122,8 @@ public class OperationsScreenSocket extends TextWebSocketHandler {
         Long userId = claims.get("userId", Long.class);
         if (userId == null || claims.getExpiration() == null) throw new BusinessException(401, "登录令牌无效");
         Identity identity = new Identity(userId, sessions.fingerprint(token), JwtUtil.isFaceSession(claims),
-                claims.getExpiration().getTime(), "inventory".equals(request.path("demoRole").asText()));
+                claims.getExpiration().getTime(), claims.getIssuedAt() == null ? null : claims.getIssuedAt().toInstant(),
+                "inventory".equals(request.path("demoRole").asText()));
         requireValid(identity);
         Selection selection = selection(request);
         OperationsScreenSnapshot snapshot = service.snapshot(selection.warehouseId(), selection.range());
@@ -133,7 +135,8 @@ public class OperationsScreenSocket extends TextWebSocketHandler {
     }
 
     private void requireValid(Identity identity) {
-        if (identity.expiresAt() <= System.currentTimeMillis() || !sessions.isAllowed(identity.fingerprint(), identity.face())) {
+        if (identity.expiresAt() <= System.currentTimeMillis()
+                || !sessions.isAllowed(identity.fingerprint(), identity.face(), identity.userId(), identity.issuedAt())) {
             throw new BusinessException(401, "登录状态已失效，请重新登录");
         }
         access.requireAccess(identity.userId(), identity.inventoryPreview());
@@ -195,7 +198,7 @@ public class OperationsScreenSocket extends TextWebSocketHandler {
         Connection connection = connections.get(session.getId());
         if (connection != null) close(connection, CloseStatus.SERVER_ERROR);
     }
-    private record Identity(long userId, String fingerprint, boolean face, long expiresAt, boolean inventoryPreview) {}
+    private record Identity(long userId, String fingerprint, boolean face, long expiresAt, Instant issuedAt, boolean inventoryPreview) {}
     private record Selection(Long warehouseId, String range) {}
     private static class Connection {
         final WebSocketSession socket;

@@ -245,6 +245,33 @@
   flex-wrap: wrap;
 }
 
+.admin-tabs {
+  display: flex;
+  gap: 6px;
+  border-bottom: 1px solid #e5ebe7;
+}
+
+.admin-tab {
+  padding: 10px 16px;
+  border: none;
+  border-bottom: 2px solid transparent;
+  background: transparent;
+  color: #6b7a72;
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-tab:hover {
+  color: #2f3d36;
+}
+
+.admin-tab.active {
+  color: #1a6b47;
+  border-bottom-color: #2f9e66;
+}
+
 .admin-search {
   flex: 1;
   min-width: 200px;

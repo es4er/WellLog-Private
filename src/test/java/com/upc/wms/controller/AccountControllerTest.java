@@ -32,7 +32,7 @@ class AccountControllerTest {
         JwtUtil jwt = new JwtUtil();
         token = jwt.generateToken(7L, "Warehouse user");
         when(sessions.fingerprint(token)).thenReturn("account-session");
-        when(sessions.isAllowed("account-session", false)).thenReturn(true);
+        when(sessions.isAllowed(eq("account-session"), eq(false), eq(7L), any())).thenReturn(true);
         user = new SysUser();
         user.setUserId(7L);
         user.setUserCode("WAREHOUSE");

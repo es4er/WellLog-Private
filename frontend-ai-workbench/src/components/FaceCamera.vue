@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, ref } from 'vue'
 import { Camera, Check, Loading, VideoCamera } from '@element-plus/icons-vue'
 
 const props = defineProps({
-  requestChallenge: { type: Function, required: true },
+  requestChallenge: { type: Function, default: null },
   verify: { type: Function, required: true },
   startLabel: { type: String, default: '开启摄像头' },
   verifyLabel: { type: String, default: '采集并验证' },
@@ -16,8 +16,12 @@ const video = ref(null)
 const phase = ref('idle')
 const secondsLeft = ref(0)
 const error = ref('')
-const isLive = computed(() => phase.value === 'front')
+const isLive = computed(() => phase.value === 'front' || phase.value === 'liveness')
 const isScanning = computed(() => props.scanning && (isLive.value || phase.value === 'verifying'))
+
+// 活体检测：连续采集多帧，供后端检测眨眼与张嘴动作。
+const LIVENESS_FRAMES = 18
+const FRAME_INTERVAL_MS = 160
 
 let stream
 let challengeId
@@ -108,16 +112,22 @@ async function start() {
     await video.value.play()
     if (currentAttempt !== attempt) return
 
-    const challenge = await props.requestChallenge()
-    if (currentAttempt !== attempt) return
-    if (!challenge?.challengeId || !(challenge.expiresIn > 0)) {
-      throw new Error('采集挑战不可用，请重试。')
+    if (props.requestChallenge) {
+      const challenge = await props.requestChallenge()
+      if (currentAttempt !== attempt) return
+      if (!challenge?.challengeId || !(challenge.expiresIn > 0)) {
+        throw new Error('采集挑战不可用，请重试。')
+      }
+      challengeId = challenge.challengeId
+      expiresAt = Date.now() + challenge.expiresIn * 1000
+      secondsLeft.value = Math.ceil(challenge.expiresIn)
+      timer = setInterval(refreshTimer, 250)
+    } else {
+      challengeId = undefined
+      expiresAt = Infinity
+      secondsLeft.value = 0
     }
-    challengeId = challenge.challengeId
-    expiresAt = Date.now() + challenge.expiresIn * 1000
-    secondsLeft.value = Math.ceil(challenge.expiresIn)
     setPhase('front')
-    timer = setInterval(refreshTimer, 250)
   } catch (cause) {
     if (currentAttempt !== attempt) return
     reset()
@@ -151,15 +161,21 @@ async function capture() {
     return
   }
   error.value = ''
-  let frame
+  const currentAttempt = attempt
+  setPhase('liveness')
+  const frames = []
   try {
-    frame = readFrame()
+    for (let i = 0; i < LIVENESS_FRAMES; i += 1) {
+      frames.push(readFrame())
+      await new Promise((resolve) => setTimeout(resolve, FRAME_INTERVAL_MS))
+    }
   } catch (cause) {
-    error.value = cause.message
+    if (currentAttempt !== attempt) return
+    reset()
+    error.value = cause?.message || '采集画面无效，请重试。'
     return
   }
-  const payload = { challengeId, frames: [frame] }
-  const currentAttempt = attempt
+  const payload = { challengeId, frames }
   challengeId = undefined
   releasePreview()
   setPhase('verifying')
@@ -189,9 +205,9 @@ onBeforeUnmount(reset)
       </div>
       <div v-if="isLive" class="preview-indicators">
         <span class="preview-live"><i></i> 摄像头已开启</span>
-        <span class="preview-timer">{{ secondsLeft }} 秒</span>
+        <span v-if="secondsLeft > 0" class="preview-timer">{{ secondsLeft }} 秒</span>
       </div>
-      <span v-if="isLive" class="preview-guide-label">{{ scanning ? '正对取景框 · 拍摄一张即可' : '正脸取景辅助' }}</span>
+      <span v-if="isLive" class="preview-guide-label">{{ phase === 'liveness' ? '请眨眼并张合嘴巴' : scanning ? '正对取景框 · 保持正脸' : '正脸取景辅助' }}</span>
       <div v-else class="preview-empty" :class="{ 'preview-empty--verifying': phase === 'verifying' }" role="status">
         <Loading v-if="phase === 'verifying'" class="face-recognition-spinner" aria-hidden="true" /><VideoCamera v-else aria-hidden="true" />
         <span>{{ phase === 'opening' ? '正在开启摄像头…' : phase === 'verifying' ? '正在识别人脸，请稍候…' : '摄像头未开启' }}</span>
@@ -199,20 +215,27 @@ onBeforeUnmount(reset)
     </div>
 
     <ol class="capture-steps" aria-label="采集步骤">
-      <li :class="{ current: phase === 'front', complete: phase === 'verifying' }">
-        <Check v-if="phase === 'verifying'" aria-hidden="true" />
+      <li :class="{ current: phase === 'front', complete: phase === 'liveness' || phase === 'verifying' }">
+        <Check v-if="phase === 'liveness' || phase === 'verifying'" aria-hidden="true" />
         <span v-else>1</span>
-        拍摄正脸
+        正脸取景
+      </li>
+      <li :class="{ current: phase === 'liveness' || phase === 'verifying' }">
+        <Loading v-if="phase === 'verifying'" class="face-recognition-spinner" aria-hidden="true" />
+        <Check v-else-if="phase === 'liveness'" aria-hidden="true" />
+        <span v-else>2</span>
+        眨眼张嘴
       </li>
       <li :class="{ current: phase === 'verifying' }">
-        <Loading v-if="phase === 'verifying'" class="face-recognition-spinner" aria-hidden="true" /><span v-else>2</span>
+        <Loading v-if="phase === 'verifying'" class="face-recognition-spinner" aria-hidden="true" /><span v-else>3</span>
         识别验证
       </li>
     </ol>
     <p class="capture-instruction" aria-live="polite">
-      <template v-if="phase === 'front'">请正对摄像头，面部保持在取景框内，点击下方按钮拍摄一张正脸照。</template>
-      <template v-else-if="phase === 'verifying'">正脸照片已采集，正在验证，请稍候。</template>
-      <template v-else>请在光线充足处采集，确保画面内只有本人，只需拍摄一张正脸照。</template>
+      <template v-if="phase === 'front'">请正对摄像头，面部保持在取景框内，点击下方按钮开始采集。</template>
+      <template v-else-if="phase === 'liveness'">采集进行中，请保持正脸并自然眨一下眼睛、张合一下嘴巴。</template>
+      <template v-else-if="phase === 'verifying'">画面已采集，正在验证，请稍候。</template>
+      <template v-else>请在光线充足处采集，确保画面内只有本人。</template>
     </p>
     <p v-if="error" class="camera-error" role="alert">{{ error }}</p>
 
@@ -220,11 +243,11 @@ onBeforeUnmount(reset)
       <button v-if="phase === 'idle'" type="button" class="camera-primary" :disabled="disabled" @click="start">
         <Camera aria-hidden="true" />{{ startLabel }}
       </button>
-      <button v-else-if="isLive" type="button" class="camera-primary" @click="capture">
+      <button v-else-if="phase === 'front'" type="button" class="camera-primary" @click="capture">
         <Camera aria-hidden="true" />{{ verifyLabel }}
       </button>
       <button v-else type="button" class="camera-primary" disabled>
-        <Loading v-if="phase === 'verifying'" class="face-recognition-spinner" aria-hidden="true" />{{ phase === 'opening' ? '正在准备…' : '正在识别…' }}
+        <Loading v-if="phase === 'verifying' || phase === 'liveness'" class="face-recognition-spinner" aria-hidden="true" />{{ phase === 'opening' ? '正在准备…' : phase === 'liveness' ? '正在采集…' : '正在识别…' }}
       </button>
       <button v-if="isLive || phase === 'opening'" type="button" class="camera-secondary" @click="cancel">取消</button>
     </div>
@@ -346,7 +369,7 @@ onBeforeUnmount(reset)
 
 .capture-steps {
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 8px;
   margin: 0;
   padding: 0;

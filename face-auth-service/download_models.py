@@ -23,6 +23,13 @@ MODELS = (
         "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
     ),
 )
+# MediaPipe FaceLandmarker (liveness): (filename, size, sha256, full URL).
+LIVENESS_MODEL = (
+    "face_landmarker.task",
+    3_758_596,
+    "64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff",
+    "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task",
+)
 DEFAULT_MODEL_DIR = Path(__file__).resolve().parent / "models"
 
 
@@ -37,32 +44,37 @@ def matches(path: Path, size: int, sha256: str) -> bool:
         return hashlib.file_digest(model, "sha256").hexdigest() == sha256
 
 
+def _download(directory: Path, filename: str, size: int, sha256: str, source: str) -> None:
+    target = directory / filename
+    if matches(target, size, sha256):
+        print(f"Verified {filename}")
+        return
+    temporary = None
+    try:
+        with NamedTemporaryFile(dir=directory, delete=False) as download:
+            temporary = Path(download.name)
+            with urlopen(source, timeout=60) as response:
+                total = 0
+                while chunk := response.read(256 * 1024):
+                    total += len(chunk)
+                    if total > size:
+                        raise ValueError(f"Unexpected model size for {filename}")
+                    download.write(chunk)
+        if not matches(temporary, size, sha256):
+            raise ValueError(f"Model SHA-256 or size mismatch for {filename}")
+        temporary.replace(target)
+        print(f"Downloaded and verified {filename}")
+    finally:
+        if temporary is not None:
+            temporary.unlink(missing_ok=True)
+
+
 def download_models(directory: Path) -> None:
     directory.mkdir(parents=True, exist_ok=True)
     for folder, filename, size, sha256 in MODELS:
-        target = directory / filename
-        if matches(target, size, sha256):
-            print(f"Verified {filename}")
-            continue
-        source = f"{ZOO_URL}/{folder}/{filename}"
-        temporary = None
-        try:
-            with NamedTemporaryFile(dir=directory, delete=False) as download:
-                temporary = Path(download.name)
-                with urlopen(source, timeout=60) as response:
-                    total = 0
-                    while chunk := response.read(256 * 1024):
-                        total += len(chunk)
-                        if total > size:
-                            raise ValueError(f"Unexpected model size for {filename}")
-                        download.write(chunk)
-            if not matches(temporary, size, sha256):
-                raise ValueError(f"Model SHA-256 or size mismatch for {filename}")
-            temporary.replace(target)
-            print(f"Downloaded and verified {filename}")
-        finally:
-            if temporary is not None:
-                temporary.unlink(missing_ok=True)
+        _download(directory, filename, size, sha256, f"{ZOO_URL}/{folder}/{filename}")
+    filename, size, sha256, source = LIVENESS_MODEL
+    _download(directory, filename, size, sha256, source)
 
 
 if __name__ == "__main__":

@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.upc.wms.common.BusinessException;
 import com.upc.wms.dto.LoginResponse;
+import com.upc.wms.entity.FaceConsent;
 import com.upc.wms.entity.SysAuditLog;
 import com.upc.wms.entity.SysPermission;
 import com.upc.wms.entity.SysRole;
@@ -17,9 +18,12 @@ import com.upc.wms.mapper.SysRolePermissionMapper;
 import com.upc.wms.mapper.SysRoleMapper;
 import com.upc.wms.mapper.SysUserMapper;
 import com.upc.wms.mapper.SysUserRoleMapper;
+import com.upc.wms.mq.FaceCleanupPublisher;
 import com.upc.wms.service.UserService;
 import com.upc.wms.service.face.FaceAuthSettings;
+import com.upc.wms.service.face.FaceConsentService;
 import com.upc.wms.service.face.FaceServiceClient;
+import com.upc.wms.service.face.LoginSessionStore;
 import com.upc.wms.util.JwtUtil;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -31,6 +35,7 @@ import java.security.MessageDigest;
 import java.time.LocalDateTime;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.stream.Collectors;
 
@@ -68,6 +73,9 @@ public class UserServiceImpl implements UserService {
     private final JwtUtil jwtUtil;
     private final FaceAuthSettings faceAuthSettings;
     private final FaceServiceClient faceProfiles;
+    private final LoginSessionStore loginSessions;
+    private final FaceCleanupPublisher faceCleanupPublisher;
+    private final FaceConsentService faceConsents;
 
     /**
      * 用户登录认证核心流程。
@@ -168,10 +176,26 @@ public class UserServiceImpl implements UserService {
      */
     @Override
     public List<SysUser> listUsers() {
-        return sysUserMapper.selectList(null).stream()
+        List<SysUser> users = sysUserMapper.selectList(null).stream()
                 .map(this::attachRoles)   // 为每个用户附加角色ID和角色名列表
                 .map(this::maskPassword)  // 清除密码哈希（安全起见不返回前端）
                 .collect(Collectors.toList());
+        attachFaceStatus(users);          // 批量汇总人脸登记状态
+        return users;
+    }
+
+    /** 批量汇总人脸登记状态（登记与否 + 最近登记时间），避免前端逐个请求人脸服务。 */
+    private void attachFaceStatus(List<SysUser> users) {
+        if (users == null || users.isEmpty()) {
+            return;
+        }
+        List<Long> userIds = users.stream().map(SysUser::getUserId).filter(id -> id != null).toList();
+        Map<Long, FaceConsent> consents = faceConsents.findByUserIds(userIds);
+        for (SysUser user : users) {
+            FaceConsent consent = consents.get(user.getUserId());
+            user.setFaceEnrolled(consent != null && consent.getRevokedAt() == null);
+            user.setFaceUpdatedAt(consent == null ? null : consent.getConsentedAt());
+        }
     }
 
     @Override
@@ -265,6 +289,7 @@ public class UserServiceImpl implements UserService {
         }
         user.setUserStatus("DISABLED"); // 改为禁用状态
         sysUserMapper.updateById(user);
+        revokeSessions(userId);
     }
 
     /**
@@ -364,6 +389,7 @@ public class UserServiceImpl implements UserService {
             if (user != null) {
                 user.setUserStatus("DISABLED");
                 sysUserMapper.updateById(user);
+                revokeSessions(userId);
             }
         }
     }
@@ -398,6 +424,7 @@ public class UserServiceImpl implements UserService {
                 .eq(SysUserRole::getUserId, userId));
         // 物理删除用户
         sysUserMapper.deleteById(userId);
+        revokeSessions(userId);
     }
 
     /**
@@ -422,6 +449,7 @@ public class UserServiceImpl implements UserService {
                     .eq(SysUserRole::getUserId, userId));
             // 物理删除用户
             sysUserMapper.deleteById(userId);
+            revokeSessions(userId);
         }
     }
 
@@ -432,7 +460,22 @@ public class UserServiceImpl implements UserService {
         try {
             faceProfiles.delete(user);
         } catch (BusinessException e) {
-            log.warn("删除账号时未能清理人脸模板，账号 ID {}，创建时间 {}", user.getUserId(), user.getCreatedAt());
+            // 人脸服务故障时保存清理任务，待服务恢复后自动重试，任务不丢失。
+            log.warn("删除账号时未能清理人脸模板，保存清理任务待重试，账号 ID {}", user.getUserId());
+            try {
+                faceCleanupPublisher.publish(user.getUserId(), user.getCreatedAt().toString());
+            } catch (RuntimeException publishError) {
+                log.error("保存人脸清理任务失败，账号 ID {}，需人工清理", user.getUserId(), publishError);
+            }
+        }
+    }
+
+    /** 禁用/删除账号后吊销其全部会话；会话服务故障时不影响账号本身的操作。 */
+    private void revokeSessions(Long userId) {
+        try {
+            loginSessions.revokeAllSessions(userId);
+        } catch (RuntimeException e) {
+            log.warn("注销账号会话失败，账号 ID {}", userId, e);
         }
     }
 

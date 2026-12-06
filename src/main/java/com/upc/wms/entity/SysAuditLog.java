@@ -33,4 +33,7 @@ public class SysAuditLog {
     /** 非数据库字段：关联查询时的用户账号 */
     @TableField(exist = false)
     private String userCode;
+    /** 非数据库字段：人脸操作审计中目标账号（objectId）对应的账号编码 */
+    @TableField(exist = false)
+    private String targetUserCode;
 }
