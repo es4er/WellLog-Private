@@ -4,6 +4,7 @@ import { useRouter } from 'vue-router'
 import { apiDelete, apiGet, apiPost, apiPut } from '../../api'
 import { useSession } from '../../composables/useSession'
 import { downloadCsv } from '../../utils/tableExport'
+import OperationConfirmDialog from '../../components/OperationConfirmDialog.vue'
 
 const router = useRouter()
 const { activeRole } = useSession()
@@ -19,10 +20,14 @@ const msgType = ref('')
 const faceEnabled = ref(false)
 const faceAvailable = ref(false)
 const faceDialog = ref(null)
+const confirmDialogRef = ref(null)
 const faceAccount = ref(null)
 const faceProfile = ref(null)
 const faceError = ref('')
 const faceDeleting = ref(false)
+const reenrollOpen = ref(false)
+const reenrollReason = ref('')
+const reenrollPending = ref(false)
 let faceRequest = 0
 
 // 预置部门选项
@@ -235,8 +240,10 @@ async function changeRole(user, event) {
     return
   }
   const nextRoleName = roleName(nextRoleId)
-  if (!confirm(`确认将「${user.userName}(${user.userCode})」的角色从「${roleName(currentRoleId(user))}」改为「${nextRoleName}」吗？`)) {
-    event.target.value = currentRoleId(user)  // 恢复原值
+  const summaryText = `修改用户角色\n用户：${user.userName}（${user.userCode}）\n原角色：${roleName(currentRoleId(user))}\n新角色：${nextRoleName}`
+  const confirmed = await confirmDialogRef.value.open(summaryText)
+  if (!confirmed) {
+    event.target.value = currentRoleId(user)
     return
   }
   loading.value = true
@@ -378,6 +385,33 @@ async function revokeUserFace() {
   }
 }
 
+async function requireReenroll() {
+  if (!reenrollReason.value.trim() || reenrollPending.value) return
+  reenrollPending.value = true
+  faceError.value = ''
+  try {
+    await apiPost(`/user/face/admin/${encodeURIComponent(faceAccount.value.userId)}/require-reenroll`, {
+      reason: reenrollReason.value.trim()
+    })
+    reenrollOpen.value = false
+    reenrollReason.value = ''
+    msg.value = `已要求账号 ${faceAccount.value.userCode} 重新录入人脸`
+    msgType.value = 'ok'
+    closeFaceManagement()
+    await loadData()
+  } catch (cause) {
+    faceError.value = cause?.message || '发起重录要求失败。'
+  } finally {
+    reenrollPending.value = false
+  }
+}
+
+function openReenroll() {
+  reenrollOpen.value = true
+  reenrollReason.value = ''
+  faceError.value = ''
+}
+
 onMounted(async () => {
   if (!allowed.value) {
     router.replace('/module/' + encodeURIComponent('用户管理'))
@@ -469,6 +503,7 @@ onMounted(async () => {
             <th>姓名</th>
             <th>部门</th>
             <th>状态</th>
+            <th>人脸</th>
             <th>最近登录</th>
             <th>角色</th>
             <th>操作</th>
@@ -490,6 +525,12 @@ onMounted(async () => {
               <span :class="['admin-status', user.userStatus === 'ENABLED' ? 'ok' : 'info']">
                 {{ statusText(user.userStatus) }}
               </span>
+            </td>
+            <td>
+              <span v-if="faceEnabled" :class="['admin-status', user.faceEnrolled ? 'ok' : 'info']">
+                {{ user.faceEnrolled ? '已登记' : '未登记' }}
+              </span>
+              <span v-else>-</span>
             </td>
             <td>{{ user.lastLoginAt || '-' }}</td>
             <td>
@@ -564,6 +605,14 @@ onMounted(async () => {
             最近录入 {{ new Date(faceProfile.updatedAt).toLocaleString('zh-CN', { hour12: false }) }}
           </time>
         </div>
+        <div v-if="faceProfile?.enrolled" class="face-reenroll">
+          <button v-if="!reenrollOpen" type="button" class="admin-btn" @click="openReenroll">要求重新录入</button>
+          <div v-else class="face-reenroll-form">
+            <input v-model="reenrollReason" class="admin-search" placeholder="填写重录原因" maxlength="255" />
+            <button type="button" class="admin-btn primary" :disabled="reenrollPending" @click="requireReenroll">{{ reenrollPending ? '提交中…' : '确认' }}</button>
+            <button type="button" class="admin-btn" :disabled="reenrollPending" @click="reenrollOpen = false">取消</button>
+          </div>
+        </div>
       </div>
       <footer class="admin-modal-foot">
         <button type="button" class="admin-btn" :disabled="faceDeleting" @click="closeFaceManagement">关闭</button>
@@ -633,6 +682,8 @@ onMounted(async () => {
       </div>
     </div>
   </section>
+
+  <OperationConfirmDialog ref="confirmDialogRef" operation-type="PERMISSION" title="权限修改二次核验" />
 </template>
 
 <style scoped>
@@ -652,5 +703,17 @@ onMounted(async () => {
   gap: 9px;
   color: #4f6257;
   font-size: 13px;
+}
+.face-reenroll {
+  margin-top: 14px;
+  padding-top: 14px;
+  border-top: 1px solid #edf1ee;
+}
+.face-reenroll-form {
+  display: flex;
+  gap: 8px;
+}
+.face-reenroll-form .admin-search {
+  flex: 1;
 }
 </style>

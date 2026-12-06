@@ -18,13 +18,30 @@ const password = ref('')
 const consent = ref(false)
 const facePhase = ref('idle')
 const deleting = ref(false)
+const togglePending = ref(false)
 const dialogError = ref('')
 const capturing = computed(() => facePhase.value !== 'idle')
 const submitting = computed(() => deleting.value || facePhase.value === 'verifying')
+const dialogTitle = computed(() => {
+  if (mode.value === 'revoke') return '撤销人脸登录'
+  if (mode.value === 'pause') return '暂停人脸登录'
+  if (mode.value === 'resume') return '恢复人脸登录'
+  return profile.value?.enrolled ? '重新录入人脸' : '录入人脸'
+})
 const updatedLabel = computed(() => {
   if (!profile.value?.updatedAt) return ''
   const date = new Date(profile.value.updatedAt)
   return Number.isNaN(date.getTime()) ? '' : date.toLocaleString('zh-CN', { hour12: false })
+})
+const consentInfo = computed(() => {
+  const c = profile.value?.consent
+  if (!c) return null
+  return {
+    version: c.version || '',
+    purpose: c.purpose || '',
+    consentedAt: c.consentedAt ? c.consentedAt.replace('T', ' ').substring(0, 19) : '',
+    revokedAt: c.revokedAt ? c.revokedAt.replace('T', ' ').substring(0, 19) : ''
+  }
 })
 let disposed = false
 
@@ -108,6 +125,25 @@ async function revokeEnrollment() {
   }
 }
 
+async function confirmToggle() {
+  if (!password.value || togglePending.value) return
+  togglePending.value = true
+  dialogError.value = ''
+  const target = mode.value === 'resume'
+  try {
+    await apiPost('/user/face/enabled', { password: password.value, enabled: target })
+    if (disposed) return
+    profile.value = { ...profile.value, enabled: target }
+    dialogOpen.value = false
+    clearCredentials()
+    ElMessage.success(target ? '已恢复人脸登录' : '已暂停人脸登录')
+  } catch (cause) {
+    if (!disposed) dialogError.value = cause?.message || '操作失败，请重试'
+  } finally {
+    togglePending.value = false
+  }
+}
+
 onMounted(loadProfile)
 onBeforeUnmount(() => { disposed = true; clearCredentials() })
 </script>
@@ -123,17 +159,32 @@ onBeforeUnmount(() => { disposed = true; clearCredentials() })
     <template v-else-if="profile">
       <div class="face-registration-card">
         <span class="face-registration-icon"><VideoCamera aria-hidden="true" /></span>
-        <div><h3>人脸登录 <span class="face-registration-tag" :class="{ enrolled: profile.enrolled }">{{ profile.enrolled ? '已开启' : '未开启' }}</span></h3><p>{{ profile.enrolled ? '已录入你的人脸，下次可在登录页使用人脸验证。' : '录入你的人脸，通过人脸验证快速登录平台。' }}</p><small v-if="updatedLabel">最近录入：{{ updatedLabel }}</small></div>
+        <div><h3>人脸登录 <span class="face-registration-tag" :class="{ enrolled: profile.enrolled, paused: profile.enrolled && !profile.enabled }">{{ !profile.enrolled ? '未录入' : profile.enabled ? '已开启' : '已暂停' }}</span></h3><p>{{ !profile.enrolled ? '录入你的人脸，通过人脸验证快速登录平台。' : profile.enabled ? '已录入你的人脸，下次可在登录页使用人脸验证。' : '已暂停人脸登录，模板保留，可随时恢复。' }}</p><small v-if="updatedLabel">最近录入：{{ updatedLabel }}</small><small v-if="consentInfo">授权时间：{{ consentInfo.consentedAt || '—' }}（说明版本 {{ consentInfo.version }}）</small><small v-if="consentInfo?.revokedAt">已撤回：{{ consentInfo.revokedAt }}</small></div>
       </div>
-      <div class="face-settings-actions"><button type="button" class="account-button account-button--primary" @click="openDialog('enroll')"><RefreshRight v-if="profile.enrolled" aria-hidden="true" /><VideoCamera v-else aria-hidden="true" />{{ profile.enrolled ? '重新录入' : '录入人脸' }}</button><button v-if="profile.enrolled" type="button" class="account-button account-button--danger" @click="openDialog('revoke')">撤销人脸登录</button></div>
+      <div class="face-settings-actions"><button type="button" class="account-button account-button--primary" @click="openDialog('enroll')"><RefreshRight v-if="profile.enrolled" aria-hidden="true" /><VideoCamera v-else aria-hidden="true" />{{ profile.enrolled ? '重新录入' : '录入人脸' }}</button><button v-if="profile.enrolled && profile.enabled" type="button" class="account-button account-button--plain" @click="openDialog('pause')">暂停人脸登录</button><button v-if="profile.enrolled && !profile.enabled" type="button" class="account-button account-button--plain" @click="openDialog('resume')">恢复人脸登录</button><button v-if="profile.enrolled" type="button" class="account-button account-button--danger" @click="openDialog('revoke')">撤销人脸登录</button></div>
       <div class="face-how-it-works"><h3>只需三步，完成录入</h3><ol><li><span>1</span><div><strong>确认身份</strong><p>输入当前账号密码</p></div></li><li><span>2</span><div><strong>眨眼张嘴</strong><p>按提示眨眼并张合嘴巴完成活体验证</p></div></li><li><span>3</span><div><strong>完成录入</strong><p>下次即可使用人脸登录</p></div></li></ol></div>
-      <div class="face-privacy-note"><CircleCheck aria-hidden="true" /><div><strong>你的信息，由你掌控</strong><p>人脸特征模板仅用于本平台登录，原始画面在处理后丢弃。你可以随时撤销登记，继续使用账号密码登录。</p></div></div>
+      <details class="face-privacy">
+        <summary><CircleCheck aria-hidden="true" /><span>隐私说明与操作记录</span></summary>
+        <div class="face-privacy-body">
+          <h4>采集与用途</h4>
+          <p>采集内容：摄像头实时画面中的正脸图像；用途：提取人脸特征模板，仅用于本平台登录核验。</p>
+          <p>保存内容：仅保存特征模板（128 维向量），原始画面在处理后立即丢弃，不保存照片。</p>
+          <p>撤回方法：在个人中心「撤销人脸登录」即可删除模板并吊销相关会话。</p>
+          <h4>操作记录</h4>
+          <ul>
+            <li v-if="consentInfo">授权时间：{{ consentInfo.consentedAt || '—' }}（说明版本 {{ consentInfo.version }}）</li>
+            <li v-if="updatedLabel">最近录入：{{ updatedLabel }}</li>
+            <li v-if="consentInfo?.revokedAt">撤回时间：{{ consentInfo.revokedAt }}</li>
+            <li v-if="!consentInfo && !updatedLabel">暂无操作记录</li>
+          </ul>
+        </div>
+      </details>
     </template>
   </section>
 
   <el-dialog
     v-model="dialogOpen"
-    :title="mode === 'revoke' ? '撤销人脸登录' : profile?.enrolled ? '重新录入人脸' : '录入人脸'"
+    :title="dialogTitle"
     width="min(580px, calc(100vw - 32px))"
     class="account-face-dialog"
     append-to-body
@@ -146,11 +197,15 @@ onBeforeUnmount(() => { disposed = true; clearCredentials() })
     @closed="clearCredentials"
   >
     <div v-if="dialogOpen" class="face-dialog-content">
-      <p class="face-dialog-intro">{{ mode === 'revoke' ? '撤销后将删除你已登记的人脸模板，之后仍可使用账号密码登录。' : '请在光线充足的环境中操作，摘下遮挡面部的物品，并确保画面内只有本人。' }}</p>
+      <p class="face-dialog-intro">{{ mode === 'revoke' ? '撤销后将删除你已登记的人脸模板，并使该账号的所有人脸登录会话立即失效。之后仍可使用账号密码登录。' : mode === 'pause' ? '暂停后该账号将暂时无法使用人脸登录（模板保留，可随时恢复）。' : mode === 'resume' ? '恢复后即可使用人脸登录，模板保持不变。' : '请在光线充足的环境中操作，摘下遮挡面部的物品，并确保画面内只有本人。' }}</p>
       <p v-if="dialogError" class="account-feedback account-feedback--error" role="alert">{{ dialogError }}</p>
       <form v-if="mode === 'revoke'" @submit.prevent="revokeEnrollment">
         <label class="account-field"><span>当前账号密码</span><input v-model="password" type="password" autocomplete="current-password" placeholder="输入密码，确认是本人操作" :disabled="deleting" required /></label>
         <div class="face-dialog-footer"><button class="account-button account-button--plain" type="button" :disabled="deleting" @click="closeDialog">取消</button><button class="account-button account-button--danger" type="submit" :disabled="!password || deleting">{{ deleting ? '正在撤销…' : '确认撤销' }}</button></div>
+      </form>
+      <form v-else-if="mode === 'pause' || mode === 'resume'" @submit.prevent="confirmToggle">
+        <label class="account-field"><span>当前账号密码</span><input v-model="password" type="password" autocomplete="current-password" placeholder="输入密码，确认是本人操作" :disabled="togglePending" required /></label>
+        <div class="face-dialog-footer"><button class="account-button account-button--plain" type="button" :disabled="togglePending" @click="closeDialog">取消</button><button class="account-button account-button--danger" type="submit" :disabled="!password || togglePending">{{ togglePending ? '正在处理…' : mode === 'pause' ? '确认暂停' : '确认恢复' }}</button></div>
       </form>
       <template v-else>
         <label class="account-field"><span>当前账号密码</span><input v-model="password" type="password" autocomplete="current-password" placeholder="输入密码，确认是本人操作" :disabled="capturing" /></label>
@@ -172,6 +227,7 @@ onBeforeUnmount(() => { disposed = true; clearCredentials() })
 .face-registration-card small { display: block; margin-top: 10px; color: #9caa8e; font-size: 10px; }
 .face-registration-tag { padding: 3px 7px; border-radius: 4px; background: #e9ede5; color: #94a086; font-size: 10px; font-weight: 400; }
 .face-registration-tag.enrolled { background: #deecd5; color: #63834e; }
+.face-registration-tag.paused { background: #f7ead9; color: #b07a2e; }
 .face-settings-actions { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 20px; }
 .face-how-it-works { margin-top: 30px; padding-top: 24px; border-top: 1px solid #eff2ec; }
 .face-how-it-works h3 { margin: 0 0 20px; font-size: 12px; font-weight: 500; color: #829475; }
@@ -180,10 +236,15 @@ onBeforeUnmount(() => { disposed = true; clearCredentials() })
 .face-how-it-works li > span { display: grid; place-items: center; flex: 0 0 23px; height: 23px; border-radius: 50%; background: #f1f5ea; color: #8b9f76; font-size: 11px; }
 .face-how-it-works strong { font-size: 11px; font-weight: 500; color: #718465; }
 .face-how-it-works p { margin: 7px 0 0; font-size: 10px; color: #a2ad96; line-height: 1.7; }
-.face-privacy-note { display: flex; gap: 11px; margin-top: 28px; padding: 18px; border-radius: 9px; background: #f8faf5; }
-.face-privacy-note > svg { flex: 0 0 17px; width: 17px; height: 17px; color: #8ba476; }
-.face-privacy-note strong { font-size: 11px; color: #819573; font-weight: 500; }
-.face-privacy-note p { margin: 7px 0 0; font-size: 10px; color: #a0ad92; line-height: 1.9; }
+.face-privacy { margin-top: 28px; border: 1px solid #e7edde; border-radius: 10px; background: #f8faf5; }
+.face-privacy summary { display: flex; align-items: center; gap: 8px; padding: 14px 16px; cursor: pointer; font-size: 12px; font-weight: 500; color: #819573; list-style: none; }
+.face-privacy summary::-webkit-details-marker { display: none; }
+.face-privacy summary > svg { width: 15px; height: 15px; color: #8ba476; }
+.face-privacy-body { padding: 0 16px 16px; }
+.face-privacy-body h4 { margin: 14px 0 6px; font-size: 11px; color: #718465; font-weight: 600; }
+.face-privacy-body p { margin: 4px 0; font-size: 11px; color: #97a58c; line-height: 1.8; }
+.face-privacy-body ul { margin: 4px 0; padding-left: 16px; }
+.face-privacy-body li { font-size: 11px; color: #97a58c; line-height: 1.9; }
 .face-unavailable { text-align: center; padding: 24px 10px; color: #8d9e7f; }
 .face-unavailable > svg { width: 36px; height: 36px; color: #a6b896; }
 .face-unavailable h3 { font-size: 16px; font-weight: 500; }

@@ -102,8 +102,8 @@ export function useInventory() {
     return apiPost(`/stocktake/adjustment/reject?adjustmentId=${adjustmentId}`)
   }
 
-  async function createManualAdjustment(reason, lines, createdBy) {
-    return apiPost('/stocktake/adjustment/manual', { reason, lines, createdBy })
+  async function createManualAdjustment(reason, lines) {
+    return apiPost('/stocktake/adjustment/manual', { reason, lines })
   }
 
   async function getAdjustmentList(status) {

@@ -8,7 +8,8 @@ const props = defineProps({
   startLabel: { type: String, default: '开启摄像头' },
   verifyLabel: { type: String, default: '采集并验证' },
   disabled: Boolean,
-  scanning: Boolean
+  scanning: Boolean,
+  voiceEnabled: { type: Boolean, default: true }
 })
 const emit = defineEmits(['state'])
 
@@ -22,6 +23,21 @@ const isScanning = computed(() => props.scanning && (isLive.value || phase.value
 // 活体检测：连续采集多帧，供后端检测眨眼与张嘴动作。
 const LIVENESS_FRAMES = 18
 const FRAME_INTERVAL_MS = 160
+const livenessStage = ref('blink') // 'blink' | 'mouth'
+const captureProgress = ref(0)
+
+function speak(text) {
+  if (!props.voiceEnabled || !window.speechSynthesis) return
+  try {
+    const utter = new SpeechSynthesisUtterance(text)
+    utter.lang = 'zh-CN'
+    utter.rate = 1
+    window.speechSynthesis.cancel()
+    window.speechSynthesis.speak(utter)
+  } catch {
+    // 语音播报失败不影响采集流程
+  }
+}
 
 let stream
 let challengeId
@@ -47,6 +63,8 @@ function reset() {
   challengeId = undefined
   expiresAt = undefined
   secondsLeft.value = 0
+  captureProgress.value = 0
+  livenessStage.value = 'blink'
   setPhase('idle')
 }
 
@@ -163,10 +181,18 @@ async function capture() {
   error.value = ''
   const currentAttempt = attempt
   setPhase('liveness')
+  captureProgress.value = 0
+  livenessStage.value = 'blink'
+  speak('请正对摄像头，眨一下眼睛')
   const frames = []
   try {
     for (let i = 0; i < LIVENESS_FRAMES; i += 1) {
       frames.push(readFrame())
+      captureProgress.value = i + 1
+      if (i === Math.floor(LIVENESS_FRAMES / 2)) {
+        livenessStage.value = 'mouth'
+        speak('请张合一下嘴巴')
+      }
       await new Promise((resolve) => setTimeout(resolve, FRAME_INTERVAL_MS))
     }
   } catch (cause) {
@@ -207,7 +233,11 @@ onBeforeUnmount(reset)
         <span class="preview-live"><i></i> 摄像头已开启</span>
         <span v-if="secondsLeft > 0" class="preview-timer">{{ secondsLeft }} 秒</span>
       </div>
-      <span v-if="isLive" class="preview-guide-label">{{ phase === 'liveness' ? '请眨眼并张合嘴巴' : scanning ? '正对取景框 · 保持正脸' : '正脸取景辅助' }}</span>
+      <span v-if="isLive && phase !== 'liveness'" class="preview-guide-label">{{ scanning ? '正对取景框 · 保持正脸' : '正脸取景辅助' }}</span>
+      <div v-if="phase === 'liveness'" class="liveness-prompt" aria-live="polite">
+        <strong>{{ livenessStage === 'blink' ? '请眨一下眼睛' : '请张合嘴巴' }}</strong>
+        <span class="liveness-progress">{{ captureProgress }} / {{ LIVENESS_FRAMES }}</span>
+      </div>
       <div v-else class="preview-empty" :class="{ 'preview-empty--verifying': phase === 'verifying' }" role="status">
         <Loading v-if="phase === 'verifying'" class="face-recognition-spinner" aria-hidden="true" /><VideoCamera v-else aria-hidden="true" />
         <span>{{ phase === 'opening' ? '正在开启摄像头…' : phase === 'verifying' ? '正在识别人脸，请稍候…' : '摄像头未开启' }}</span>
@@ -365,6 +395,34 @@ onBeforeUnmount(reset)
   bottom: 9px;
   color: white;
   font-size: 11px;
+}
+
+.liveness-prompt {
+  position: absolute;
+  z-index: 3;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  pointer-events: none;
+}
+
+.liveness-prompt strong {
+  font-size: 32px;
+  color: #fff;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.5);
+  letter-spacing: 2px;
+}
+
+.liveness-progress {
+  font-size: 13px;
+  color: #c1f7da;
+  background: rgb(17 36 27 / 80%);
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
 }
 
 .capture-steps {

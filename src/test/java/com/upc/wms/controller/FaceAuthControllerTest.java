@@ -15,6 +15,7 @@ import com.upc.wms.service.face.FaceConsentService;
 import com.upc.wms.service.face.FaceReEnrollService;
 import com.upc.wms.service.face.FaceServiceClient;
 import com.upc.wms.service.face.FaceServiceClient.Profile;
+import com.upc.wms.service.face.FaceStatsService;
 import com.upc.wms.service.face.LoginSessionStore;
 import com.upc.wms.util.JwtUtil;
 import org.junit.jupiter.api.BeforeEach;
@@ -45,6 +46,7 @@ class FaceAuthControllerTest {
     private final UserService users = mock(UserService.class);
     private final FaceConsentService consents = mock(FaceConsentService.class);
     private final FaceReEnrollService reEnrolls = mock(FaceReEnrollService.class);
+    private final FaceStatsService stats = mock(FaceStatsService.class);
     private final JwtUtil jwt = new JwtUtil();
     private MockMvc mvc;
     private String passwordToken;
@@ -53,7 +55,7 @@ class FaceAuthControllerTest {
     void configure() {
         ObjectMapper mapper = new ObjectMapper();
         var settings = new FaceAuthSettings(true, "http://127.0.0.1:8091", "test-service-key-with-at-least-32-characters");
-        var controller = new FaceAuthController(settings, state, engine, sessions, users, mapper, consents, reEnrolls);
+        var controller = new FaceAuthController(settings, state, engine, sessions, users, mapper, consents, reEnrolls, stats);
         mvc = MockMvcBuilders.standaloneSetup(controller, new LoginSessionController(sessions))
                 .setControllerAdvice(new GlobalExceptionHandler())
                 .addFilters(new JwtAuthenticationFilter(jwt, mapper, sessions))
@@ -66,6 +68,7 @@ class FaceAuthControllerTest {
         user.setDeletedFlag(0);
         when(users.findUserByCode("DEMO")).thenReturn(user);
         when(users.getUserById(7L)).thenReturn(user);
+        when(consents.isEnabled(7L)).thenReturn(true);
 
         passwordToken = jwt.generateToken(7L, "Demo");
         when(sessions.fingerprint(passwordToken)).thenReturn("password-session");

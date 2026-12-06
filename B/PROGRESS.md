@@ -79,9 +79,68 @@
 
 **角色分配**：注册时选岗位，后端 `initiate` 分配对应角色（排除 ADMIN）；管理员不开放注册。
 
+#### T04/T07 收尾：个人中心展示细节
+
+| 文件 | 改动 |
+| --- | --- |
+| `AccountFaceSettings.vue` | 展示授权时间/说明版本/撤回时间；隐私说明改为可展开 `details`（采集内容/用途/保存/撤回方法 + 操作记录）；撤销弹窗补充「吊销所有人脸会话」说明 |
+
+#### 个性化功能 A：人脸登录自主开关（暂停/恢复）
+
+| 文件 | 改动 |
+| --- | --- |
+| `FaceConsent.java` | 新增 `enabled` 字段（1=允许，0=暂停） |
+| `FaceConsentService.java` | 新增 `setEnabled` / `isEnabled`；`recordConsent` 恢复允许登录 |
+| `FaceAuthController.java` | 登录校验 `isEnabled`；新增 `POST /user/face/enabled`（暂停/恢复，需密码确认，暂停时吊销旧会话）；`/profile` 返回 `enabled` |
+| `sql/face_consent.sql` / `10-schema.sql` | `face_consent` 加 `enabled` 列 |
+| `AccountFaceSettings.vue` | 区分「未录入 / 已开启 / 已暂停」，暂停/恢复按钮（复用 el-dialog） |
+| `LoginAuditPage.vue` | 人脸操作页签补 `FACE_PAUSE/FACE_ENABLE` 类型 |
+
+#### 个性化功能 B：仓库共享终端模式
+
+| 文件 | 改动 |
+| --- | --- |
+| `UserController.java` | 新增 `POST /user/verify-password`（锁屏解锁密码验证） |
+| `HomeLayout.vue` | 顶部「当前操作员」标签；空闲 5 分钟自动锁屏 + 密码解锁；「退出登录」 |
+
+#### 个性化功能 C：关键操作二次核验
+
+| 文件 | 改动 |
+| --- | --- |
+| `UserController.java` | 新增 `POST /user/confirm-operation`（验证密码 + 记录 `SECONDARY_CONFIRM` 审计） |
+| `OperationConfirmDialog.vue`（新增） | 通用二次核验弹窗（操作摘要 + 密码确认） |
+| `AdjustmentPage.vue` | 创建调整单前二次核验 |
+| `UserManagePage.vue` | 修改用户角色前二次核验（替换 `window.confirm`） |
+| `StocktakeController.java` | `createManualAdjustment` 改用 `@RequestAttribute userId`（修复 `createdBy` 硬编码为 1） |
+
+#### 个性化功能 D：采集辅助模式
+
+| 文件 | 改动 |
+| --- | --- |
+| `engine.py` | 新增 `_check_quality`：亮度（灰度均值）过暗 → `FACE_TOO_DARK`、模糊（拉普拉斯方差）→ `FACE_BLURRY`；YuNet 阈值 0.85→0.9；多张脸改选面积最大的一张（修复误检「只能有一张脸」） |
+| `FaceServiceClient.java` | 新增 `FACE_TOO_DARK` / `FACE_BLURRY` 错误文案 |
+| `FaceCamera.vue` | 大字提示（「请眨一下眼睛」→「请张合嘴巴」）、语音引导（Web Speech API，`voiceEnabled` 可选）、采集进度（N/18） |
+
+**测试**：Python 新增质量检测 3 例，共 23 例全部通过。
+
+#### 个性化功能 E：人脸模块运行看板
+
+| 文件 | 改动 |
+| --- | --- |
+| `FaceStatsService.java`（新增） | 统计登记覆盖率、待重录列表、近 7 天失败趋势（不返回照片/向量） |
+| `FaceAuthController.java` | 新增 `GET /user/face/stats`（ADMIN） |
+| `FaceMonitorPage.vue`（新增） | 看板页：服务状态、覆盖率进度条、失败趋势折线图（ECharts）、待重录列表 |
+| `menuRoutes.js` / `adminNav.js` / `roles.js` / `router/index.js` | 管理员「人脸看板」菜单与路由 |
+
+#### 数据初始化与修复
+
+- 补建演示账号 `pmc/warehouse/quality/inventory/worker/admin`（密码 `123456`）及各角色关联。
+- 执行 `pmc_demo_data.sql` / `quality_inspect_master.sql` / `worker_demo_seed.sql` / `prep_area_seed.sql`，补齐 PMC/仓管/质检/库存/工人演示数据。
+- 修复 `pmc_demo_data.sql` 的 uom 计量单位 ID 冲突（`PCS` 统一 9001）。
+
 ### 待办
 
-- **代码提交**：本次活体检测 + T08/T09 + T01 前端改动叠加在上次未提交的人脸模块改动之上，仍未提交，需按「人脸模块 / 其他成员(缓存等)改动」分组提交。
+- **代码提交**：本轮（活体检测 + T01/T08/T09 + 收尾点 + 个性化 A~E + 数据脚本）改动尚未提交，需按「人脸模块 / 其他成员(缓存等)改动」分组提交。
 - **T02/T03/T04 回归**：登录、录入、注册三处采集入口均已实测通过；摄像头释放（离开采集页关闭摄像头）为纯前端观察项，建议最后统一过一遍。
 
 ---

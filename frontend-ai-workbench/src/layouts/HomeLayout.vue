@@ -1,8 +1,10 @@
 <script setup>
-import { computed, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ArrowDown, ArrowRight, Fold, Expand, SwitchButton, User, Lock } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
 import { useSession } from '../composables/useSession'
+import { apiGet, apiPost } from '../api'
 import { useWorkspaceTabs } from '../composables/useWorkspaceTabs'
 import { menuToPath, pathToMenu, isUnionRoute, resolveAdminDemoContext, demoNavigateTarget } from '../router/menuRoutes'
 import { qualityNavGroups, qualityTopItems, qualityGuideLinks } from '../data/qualityNav'
@@ -136,6 +138,75 @@ function accountCommand(command) {
   else router.push({ name: 'account-profile', query: command === 'face' ? { tab: 'face' } : {} })
 }
 
+// 仓库共享终端模式：空闲倒计时锁屏 + 密码重新验证 + 切换操作员
+const IDLE_TIMEOUT_MS = 5 * 60 * 1000
+const locked = ref(false)
+const unlockPassword = ref('')
+const unlockError = ref('')
+const unlockPending = ref(false)
+let idleTimer
+
+function lockScreen() {
+  locked.value = true
+  unlockPassword.value = ''
+  unlockError.value = ''
+}
+
+function resetIdleTimer() {
+  clearTimeout(idleTimer)
+  idleTimer = setTimeout(lockScreen, IDLE_TIMEOUT_MS)
+}
+
+function trackActivity() {
+  if (locked.value) return
+  resetIdleTimer()
+}
+
+async function unlock() {
+  if (!unlockPassword.value || unlockPending.value) return
+  unlockPending.value = true
+  unlockError.value = ''
+  try {
+    await apiPost('/user/verify-password', { password: unlockPassword.value })
+    locked.value = false
+    unlockPassword.value = ''
+    resetIdleTimer()
+  } catch (cause) {
+    unlockError.value = cause?.message || '密码错误，请重试'
+  } finally {
+    unlockPending.value = false
+  }
+}
+
+function switchOperator() {
+  unlockPassword.value = ''
+  logout()
+}
+
+async function checkReEnroll() {
+  try {
+    const data = await apiGet('/user/face/reenroll')
+    if (data?.required) {
+      ElMessage.warning(`管理员要求你重新录入人脸：${data.reason || '请前往个人中心处理'}`)
+    }
+  } catch {
+    // 未启用人脸服务或无要求时静默
+  }
+}
+
+onMounted(() => {
+  const events = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click']
+  events.forEach((event) => window.addEventListener(event, trackActivity, { passive: true }))
+  resetIdleTimer()
+  checkReEnroll()
+})
+
+onBeforeUnmount(() => {
+  clearTimeout(idleTimer)
+  const events = ['mousemove', 'mousedown', 'keydown', 'scroll', 'touchstart', 'click']
+  events.forEach((event) => window.removeEventListener(event, trackActivity))
+})
+
 watch(() => route.fullPath, () => { mobileSidebarOpen.value = false })
 
 function toggleNavGroup(title) {
@@ -246,6 +317,7 @@ watch(
         <span v-if="adminDemoContext" class="topbar-demo">演示 · {{ adminDemoRoleLabel }}</span>
       </div>
       <div class="topbar-account">
+        <span class="topbar-operator-tag">当前操作员</span>
         <RouterLink class="topbar-profile" :to="{ name: 'account-profile' }" aria-label="打开个人资料">
           <span class="account-avatar">{{ accountInitial }}</span>
           <span class="topbar-user-copy"><strong>{{ accountName }}</strong><small>{{ activeRole.label }}</small></span>
@@ -538,6 +610,21 @@ watch(
       </div>
     </main>
   </div>
+
+  <div v-if="locked" class="lock-screen" role="dialog" aria-modal="true">
+    <div class="lock-screen-card">
+      <span class="lock-screen-avatar">{{ accountInitial }}</span>
+      <h2>已锁定</h2>
+      <p class="lock-screen-operator">{{ accountName }} · {{ activeRole.label }}</p>
+      <p class="lock-screen-hint">空闲超时已锁定，请输入密码重新验证身份，或退出登录。</p>
+      <form @submit.prevent="unlock">
+        <label class="lock-field"><span>账号密码</span><input v-model="unlockPassword" type="password" autocomplete="current-password" placeholder="输入密码解锁" /></label>
+        <p v-if="unlockError" class="lock-error" role="alert">{{ unlockError }}</p>
+        <button class="lock-unlock" type="submit" :disabled="!unlockPassword || unlockPending">{{ unlockPending ? '验证中…' : '解锁' }}</button>
+      </form>
+      <button class="lock-switch" type="button" :disabled="logoutPending" @click="switchOperator">{{ logoutPending ? '正在退出…' : '退出登录' }}</button>
+    </div>
+  </div>
 </template>
 
 <style scoped>
@@ -593,6 +680,22 @@ watch(
 .topbar-page-title { color: #344e3f; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .topbar-demo { color: #51739b; background: #f0f5fa; padding: 4px 8px; border-radius: 5px; font-size: 11px; white-space: nowrap; }
 .topbar-account { display: flex; align-items: center; gap: 2px; padding: 0 26px 0 12px; }
+.topbar-operator-tag { margin-right: 6px; padding: 3px 8px; border-radius: 999px; background: #eef4f0; color: #52705f; font-size: 10px; font-weight: 600; white-space: nowrap; }
+.lock-screen { position: fixed; inset: 0; z-index: 999; display: grid; place-items: center; background: rgba(20, 32, 26, 0.55); backdrop-filter: blur(4px); }
+.lock-screen-card { width: min(380px, calc(100vw - 40px)); padding: 34px 30px; border-radius: 18px; background: #fff; box-shadow: 0 30px 80px rgba(0, 0, 0, 0.25); text-align: center; }
+.lock-screen-avatar { display: grid; place-items: center; width: 64px; height: 64px; margin: 0 auto 14px; border-radius: 50%; background: #e5ecdf; color: #466244; font-size: 26px; font-weight: 700; }
+.lock-screen-card h2 { margin: 0 0 6px; font-size: 20px; color: #2c3b34; }
+.lock-screen-operator { margin: 0 0 4px; color: #4a5d52; font-size: 14px; }
+.lock-screen-hint { margin: 0 0 20px; color: #87938d; font-size: 12px; line-height: 1.7; }
+.lock-field { display: block; text-align: left; margin-bottom: 14px; }
+.lock-field span { display: block; margin-bottom: 7px; color: #56655f; font-size: 13px; }
+.lock-field input { width: 100%; height: 44px; border: 1px solid #dfe6e1; border-radius: 9px; padding: 0 13px; font-size: 14px; color: #3a4742; outline: 0; box-sizing: border-box; }
+.lock-field input:focus { border-color: #7d9c8b; box-shadow: 0 0 0 3px rgba(136, 173, 152, 0.22); }
+.lock-error { margin: -6px 0 12px; color: #b4553f; font-size: 12px; text-align: left; }
+.lock-unlock { width: 100%; height: 46px; border: 0; border-radius: 9px; background: #587766; color: #fff; font-size: 15px; cursor: pointer; }
+.lock-unlock:disabled { opacity: 0.6; cursor: not-allowed; }
+.lock-switch { margin-top: 14px; border: 0; background: transparent; color: #587766; font-size: 13px; cursor: pointer; text-decoration: underline; text-underline-offset: 3px; }
+.lock-switch:disabled { opacity: 0.5; cursor: not-allowed; }
 .topbar-profile { display: flex; align-items: center; gap: 11px; padding: 6px 9px; border-radius: 10px; color: #304b3c; text-decoration: none; transition: background .15s; }
 .topbar-profile:hover, .topbar-profile.router-link-active { background: #f1f6f2; }
 .account-avatar { display: grid; place-items: center; flex: 0 0 38px; width: 38px; height: 38px; border: 3px solid #fff; border-radius: 50%; background: #e5ecdf; box-shadow: 0 0 0 1px #dce5d8; color: #466244; font-size: 15px; font-weight: 700; }

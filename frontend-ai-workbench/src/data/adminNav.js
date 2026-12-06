@@ -10,7 +10,8 @@ export const adminNavGroups = [
       { key: '用户管理', label: '用户管理', icon: 'user' },
       { key: '角色管理', label: '角色管理', icon: 'role' },
       { key: '权限审计', label: '权限审计', icon: 'audit' },
-      { key: '登录审计', label: '登录审计', icon: 'login' }
+      { key: '登录审计', label: '登录审计', icon: 'login' },
+      { key: '人脸看板', label: '人脸看板', icon: 'login' }
     ]
   },
   {
