@@ -67,7 +67,7 @@ public class KnowledgeController {
                 .followRedirects(HttpClient.Redirect.NEVER)
                 .build();
         JdkClientHttpRequestFactory factory = new JdkClientHttpRequestFactory(transport);
-        factory.setReadTimeout(Duration.ofSeconds(125));
+        factory.setReadTimeout(Duration.ofSeconds(240));
         this.service = RestClient.builder().baseUrl(serviceUrl).requestFactory(factory).build();
     }
 
