@@ -25,6 +25,7 @@ CREATE TABLE IF NOT EXISTS versions (
     media_type TEXT NOT NULL,
     original BLOB NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('pending', 'indexing', 'ready', 'failed')),
+    build_strategy TEXT NOT NULL DEFAULT 'rag_graph',
     graph_status TEXT NOT NULL DEFAULT 'pending',
     error TEXT,
     graph_error TEXT,
@@ -56,7 +57,7 @@ CREATE TABLE IF NOT EXISTS graph_deletions (
 """
 
 DOC_VIEW = """
-SELECT d.id, d.owner, d.library, d.role_code, d.build_strategy, d.latest_version, d.active_version,
+SELECT d.id, d.owner, d.library, d.role_code, v.build_strategy, d.latest_version, d.active_version,
        v.file_name, v.status, v.graph_status, v.updated_at, v.error, v.graph_error, length(v.original) AS size
 FROM documents d JOIN versions v ON v.document_id = d.id AND v.version = d.latest_version
 """
@@ -203,6 +204,15 @@ class KnowledgeStore:
                 connection.execute("ALTER TABLE versions ADD COLUMN graph_status TEXT NOT NULL DEFAULT 'pending'")
             if "graph_error" not in v_columns:
                 connection.execute("ALTER TABLE versions ADD COLUMN graph_error TEXT")
+            if "build_strategy" not in v_columns:
+                connection.execute("ALTER TABLE versions ADD COLUMN build_strategy TEXT NOT NULL DEFAULT 'rag_graph'")
+                # PR27 stored the selected strategy on the document, which may
+                # already describe an unpublished replacement. Its per-version
+                # disabled status preserves which versions were vector-only.
+                # Older databases have no graph_status; the new pending default
+                # correctly retains their original rag_graph behavior.
+                connection.execute("""UPDATE versions SET build_strategy=
+                    CASE WHEN graph_status='disabled' THEN 'rag' ELSE 'rag_graph' END""")
 
         with self.connect(write=True) as connection:
             connection.execute("UPDATE versions SET status='pending', claim=NULL WHERE status='indexing'")
@@ -257,9 +267,9 @@ class KnowledgeStore:
                     (document_id, document["active_version"]),
                 )
             connection.execute(
-                """INSERT INTO versions(document_id,version,file_name,media_type,original,status,graph_status,updated_at)
-                   VALUES (?,?,?,?,?,'pending',?,?)""",
-                (document_id, version, file_name, media_type, contents, initial_graph_status, now()),
+                """INSERT INTO versions(document_id,version,file_name,media_type,original,status,build_strategy,graph_status,updated_at)
+                   VALUES (?,?,?,?,?,'pending',?,?,?)""",
+                (document_id, version, file_name, media_type, contents, build_strategy, initial_graph_status, now()),
             )
             return public_document(connection.execute(DOC_VIEW + " WHERE d.id=?", (document_id,)).fetchone())
 
@@ -323,7 +333,11 @@ class KnowledgeStore:
     def retry_graph(self, identity, document_id):
         with self.connect(write=True) as connection:
             document = self.find_document(connection, document_id, identity, write=True)
-            if document["build_strategy"] != "rag_graph":
+            latest = connection.execute(
+                "SELECT build_strategy FROM versions WHERE document_id=? AND version=?",
+                (document_id, document["latest_version"]),
+            ).fetchone()
+            if latest["build_strategy"] != "rag_graph":
                 raise KnowledgeError(400, "该资料未开启图谱索引策略。")
             cursor = connection.execute(
                 """UPDATE versions SET graph_status='pending', graph_error=NULL, updated_at=?
@@ -457,7 +471,7 @@ class KnowledgeStore:
             return [dict(row) for row in connection.execute(
                 f"""SELECT d.id, d.owner, d.library, d.role_code, d.active_version AS version, v.file_name
                     FROM documents d JOIN versions v ON v.document_id=d.id AND v.version=d.active_version
-                    WHERE {predicate} AND d.build_strategy='rag_graph' ORDER BY d.id""", params)]
+                    WHERE {predicate} AND v.build_strategy='rag_graph' ORDER BY d.id""", params)]
 
     def graph_chunks(self, document_id, version):
         with self.connect() as connection:

@@ -348,10 +348,18 @@ class KnowledgeGraph:
                 self.store.fail_graph_deletion(document_id, "图谱清理失败，后台重试。")
 
     def sync_once(self):
+        if not self.repository:
+            raise KnowledgeError(503, "知识图谱尚未启用。")
         self._process_deletions()
         manifest = self.store.graph_manifest()
         expected = {document["id"]: signature(document) for document in manifest}
-        existing = self.repository.manifest()
+        try:
+            existing = self.repository.manifest()
+        except Exception:
+            for document in manifest:
+                self.store.update_graph_status(document["id"], document["version"],
+                                               "failed", "知识图谱暂时无法连接，请稍后重试。")
+            raise
         for document in manifest:
             if self.stopping.is_set():
                 return
@@ -364,9 +372,9 @@ class KnowledgeGraph:
                     if chunks:
                         self.repository.replace(extract_graph(document, chunks))
                     self.store.update_graph_status(doc_id, doc_ver, "ready")
-                except Exception as cause:
-                    self.store.update_graph_status(doc_id, doc_ver, "failed", str(cause))
-                    raise cause
+                except Exception:
+                    self.store.update_graph_status(doc_id, doc_ver, "failed", "图谱同步失败，请稍后重试。")
+                    raise
             else:
                 self.store.update_graph_status(doc_id, doc_ver, "ready")
         for document_id in existing.keys() - expected.keys():

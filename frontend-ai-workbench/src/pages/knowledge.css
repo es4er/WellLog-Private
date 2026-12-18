@@ -464,6 +464,7 @@
 
 .drawer-kv span:first-child {
   color: var(--muted);
+}
 /* B3 HybridRAG：检索状态与证据类型标识 */
 .retrieval-status {
   display: inline-flex;

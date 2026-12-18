@@ -267,6 +267,7 @@ function openUploadDialog(document = null) {
 }
 
 function handleFileSelect(event) {
+  selectedFile.value = null
   const file = event.target.files?.[0]
   if (!file) return
   if (!formats.includes(extension(file.name))) {
