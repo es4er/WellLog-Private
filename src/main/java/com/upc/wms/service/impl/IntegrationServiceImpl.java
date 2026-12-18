@@ -101,6 +101,14 @@ public class IntegrationServiceImpl implements IntegrationService {
 
     private IntIntegrationMessage saveMessage(Long systemId, String direction, String messageType,
                                               String businessKey, String payloadJson) {
+        if (systemId == null || systemId <= 0) {
+            throw new BusinessException("外部系统ID无效（systemId=" + systemId
+                    + "），请先维护系统集成信息并传入有效的系统ID");
+        }
+        if (intSystemMapper.selectById(systemId) == null) {
+            throw new BusinessException("外部系统不存在（systemId=" + systemId
+                    + "），请先维护系统集成信息后重试");
+        }
         IntIntegrationMessage message = new IntIntegrationMessage();
         message.setSystemId(systemId);
         message.setDirection(direction);
