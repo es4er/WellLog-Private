@@ -355,10 +355,20 @@ class KnowledgeGraph:
         for document in manifest:
             if self.stopping.is_set():
                 return
-            if existing.get(document["id"]) != expected[document["id"]]:
-                chunks = self.store.graph_chunks(document["id"], document["version"])
-                if chunks:
-                    self.repository.replace(extract_graph(document, chunks))
+            doc_id = document["id"]
+            doc_ver = document["version"]
+            if existing.get(doc_id) != expected[doc_id]:
+                self.store.update_graph_status(doc_id, doc_ver, "syncing")
+                try:
+                    chunks = self.store.graph_chunks(doc_id, doc_ver)
+                    if chunks:
+                        self.repository.replace(extract_graph(document, chunks))
+                    self.store.update_graph_status(doc_id, doc_ver, "ready")
+                except Exception as cause:
+                    self.store.update_graph_status(doc_id, doc_ver, "failed", str(cause))
+                    raise cause
+            else:
+                self.store.update_graph_status(doc_id, doc_ver, "ready")
         for document_id in existing.keys() - expected.keys():
             self.repository.delete(document_id)
             self.store.complete_graph_deletion(document_id)

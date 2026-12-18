@@ -241,7 +241,7 @@ class LegacyMigrationTest(unittest.TestCase):
     def test_existing_public_private_files_and_vectors_survive_role_migration(self):
         with tempfile.TemporaryDirectory() as folder:
             path = Path(folder) / "legacy.sqlite3"
-            legacy_schema = SCHEMA.replace("    role_code TEXT NOT NULL DEFAULT '',\n", "")
+            legacy_schema = SCHEMA.replace("    role_code TEXT NOT NULL DEFAULT '',\n", "").replace("    build_strategy TEXT NOT NULL DEFAULT 'rag_graph',\n", "")
             with closing(sqlite3.connect(path)) as connection:
                 connection.executescript(legacy_schema)
                 connection.execute("INSERT INTO documents VALUES ('public', '', 'system', 1, 1)")

@@ -189,13 +189,13 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
                   identity: Identity = Depends(authorized_identity)):
         return store.list(identity, library, roleCode)
 
-    def submit(identity, document_id, library, file, role_code=None):
+    def submit(identity, document_id, library, file, role_code=None, build_strategy="rag_graph"):
         try:
             contents = file.file.read(settings.max_file_bytes + 1)
             if len(contents) > settings.max_file_bytes:
                 raise KnowledgeError(413, "文件超过大小限制，请拆分后上传。")
             filename, media_type = validate_file(file.filename, contents)
-            document = store.submit(identity, document_id, library, filename, media_type, contents, role_code)
+            document = store.submit(identity, document_id, library, filename, media_type, contents, role_code, build_strategy)
         finally:
             file.file.close()
         engine.enqueue()
@@ -206,14 +206,19 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
         file: Annotated[UploadFile, File()],
         library: Annotated[Library, Form()] = "personal",
         roleCode: Annotated[RoleCode | None, Form()] = None,
+        buildStrategy: Annotated[Literal["rag", "rag_graph"], Form()] = "rag_graph",
         identity: Identity = Depends(authorized_identity),
     ):
-        return submit(identity, None, library, file, roleCode)
+        return submit(identity, None, library, file, roleCode, buildStrategy)
 
     @app.put("/documents/{document_id}", status_code=202)
-    def replace(document_id: str, file: Annotated[UploadFile, File()],
-                identity: Identity = Depends(authorized_identity)):
-        return submit(identity, document_id, None, file)
+    def replace(
+        document_id: str,
+        file: Annotated[UploadFile, File()],
+        buildStrategy: Annotated[Literal["rag", "rag_graph"], Form()] = "rag_graph",
+        identity: Identity = Depends(authorized_identity),
+    ):
+        return submit(identity, document_id, None, file, None, buildStrategy)
 
     @app.get("/documents/{document_id}/download")
     def download(document_id: str, version: int | None = None,
@@ -245,6 +250,12 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
     def retry(document_id: str, identity: Identity = Depends(authorized_identity)):
         document = store.retry(identity, document_id)
         engine.enqueue()
+        return document
+
+    @app.post("/documents/{document_id}/retry-graph", status_code=202)
+    def retry_graph(document_id: str, identity: Identity = Depends(authorized_identity)):
+        document = store.retry_graph(identity, document_id)
+        graph.sync_once()
         return document
 
     @app.post("/chat")

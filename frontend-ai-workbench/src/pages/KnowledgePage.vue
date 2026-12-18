@@ -16,7 +16,18 @@ const preferredRole = computed(() => (
   activeRoleId.value === 'admin' ? route.query.demoRole || 'admin' : activeRoleId.value
 ).toString().toUpperCase())
 const activeJobRole = ref(preferredRole.value)
-const statusLabels = { pending: '排队中', indexing: '索引中', ready: '已就绪', failed: '索引失败' }
+const statusLabels = { pending: '排队中', indexing: '索引中', ready: '已就绪', failed: '构建失败' }
+const graphStatusLabels = {
+  disabled: '未启用',
+  pending: '排队中',
+  syncing: '同步中',
+  ready: '已同步',
+  failed: '构建失败'
+}
+const strategyLabels = {
+  rag: '普通 RAG（仅向量索引）',
+  rag_graph: 'RAG＋GraphRAG（向量＋知识图谱）'
+}
 const answerLabels = {
   answered: '依据资料作答',
   insufficient_evidence: '证据不足',
@@ -59,6 +70,17 @@ const selectedAnswer = ref(null)
 const graphHighlight = ref(null)
 const graphEvidencePaths = ref([])
 const graphContext = ref(null)
+
+// Upload & strategy dialog state (Task A1)
+const uploadDialogVisible = ref(false)
+const uploadTargetDoc = ref(null)
+const selectedFile = ref(null)
+const selectedStrategy = ref('rag_graph')
+
+// Status detail drawer state (Task A3)
+const detailDrawerVisible = ref(false)
+const detailDocId = ref('')
+const detailDoc = computed(() => documents.value.find(d => d.id === detailDocId.value) || null)
 
 let fileTarget
 let settingsRequest
@@ -120,7 +142,7 @@ function extension(name) {
 }
 
 function isIndexing(item) {
-  return ['pending', 'indexing'].includes(item.status)
+  return ['pending', 'indexing'].includes(item.status) || ['pending', 'syncing'].includes(item.graphStatus)
 }
 
 function modeLabel(mode) {
@@ -235,39 +257,52 @@ function chooseLibrary(library) {
   search.value = ''
 }
 
-function chooseFile(document) {
+function openUploadDialog(document = null) {
   if (working.value || !canWrite.value) return
-  fileTarget = { id: document?.id, library: activeLibrary.value, roleCode: activeJobRole.value }
-  fileInput.value.value = ''
-  fileInput.value.click()
+  uploadTargetDoc.value = document
+  selectedFile.value = null
+  selectedStrategy.value = document?.buildStrategy || 'rag_graph'
+  if (fileInput.value) fileInput.value.value = ''
+  uploadDialogVisible.value = true
 }
 
-async function saveFile(event) {
+function handleFileSelect(event) {
   const file = event.target.files?.[0]
-  if (!file || working.value) return
+  if (!file) return
   if (!formats.includes(extension(file.name))) {
     ElMessage.error('请选择 PDF、DOCX、TXT 或 Markdown 文件。')
+    event.target.value = ''
     return
   }
   if (file.size === 0 || file.size > maxUploadBytes.value) {
     ElMessage.error(`文件大小须大于 0，且不超过 ${maxUploadBytes.value / (1024 * 1024)} MB。`)
+    event.target.value = ''
+    return
+  }
+  selectedFile.value = file
+}
+
+async function submitUpload() {
+  if (!selectedFile.value || working.value) {
+    ElMessage.warning('请先选择要上传的文件。')
     return
   }
   working.value = true
   try {
-    if (fileTarget.id) {
-      await knowledgeApi.replace(fileTarget.id, file)
-      ElMessage.success('新版已提交，索引完成后生效。')
+    if (uploadTargetDoc.value?.id) {
+      await knowledgeApi.replace(uploadTargetDoc.value.id, selectedFile.value, selectedStrategy.value)
+      ElMessage.success('新版已提交，后台正在构建索引。')
     } else {
-      await knowledgeApi.upload(file, fileTarget.library, fileTarget.roleCode)
-      ElMessage.success('资料已上传，正在建立索引。')
+      await knowledgeApi.upload(selectedFile.value, activeLibrary.value, activeJobRole.value, selectedStrategy.value)
+      ElMessage.success('资料已上传，后台正在构建索引。')
     }
+    uploadDialogVisible.value = false
+    selectedFile.value = null
     await refreshDocuments()
   } catch (error) {
     ElMessage.error(error.message)
   } finally {
     working.value = false
-    event.target.value = ''
   }
 }
 
@@ -276,13 +311,32 @@ async function retryIndex(document) {
   working.value = true
   try {
     await knowledgeApi.retry(document.id)
-    ElMessage.success('索引任务已重新排队。')
+    ElMessage.success('向量索引任务已重新排队。')
     await refreshDocuments()
   } catch (error) {
     ElMessage.error(error.message)
   } finally {
     working.value = false
   }
+}
+
+async function retryGraphIndex(document) {
+  if (working.value || !canWrite.value) return
+  working.value = true
+  try {
+    await knowledgeApi.retryGraph(document.id)
+    ElMessage.success('知识图谱同步任务已重新触发。')
+    await refreshDocuments()
+  } catch (error) {
+    ElMessage.error(error.message)
+  } finally {
+    working.value = false
+  }
+}
+
+function openStatusDrawer(document) {
+  detailDocId.value = document.id
+  detailDrawerVisible.value = true
 }
 
 async function removeDocument(document) {
@@ -573,8 +627,7 @@ onBeforeUnmount(() => {
             <h2>{{ labels[activeLibrary] }}<template v-if="activeLibrary === 'role'"> · {{ roleLabel }}</template></h2>
             <p>PDF、DOCX、TXT、Markdown · 单文件最多 {{ maxUploadBytes / (1024 * 1024) }} MB</p>
           </div>
-          <input ref="fileInput" type="file" class="hidden-input" accept=".pdf,.docx,.txt,.md" @change="saveFile" />
-          <button v-if="canWrite" type="button" class="primary-button" :disabled="working" @click="chooseFile()">
+          <button v-if="canWrite" type="button" class="primary-button" :disabled="working" @click="openUploadDialog()">
             <Upload aria-hidden="true" />{{ working ? '处理中…' : '上传资料' }}
           </button>
           <span v-else class="permission-label">只读访问</span>
@@ -599,7 +652,7 @@ onBeforeUnmount(() => {
         <p v-if="documentsError" class="error-text document-error" role="alert">{{ documentsError }}</p>
         <p class="library-scope-description">{{ selectedCategory?.description }}</p>
         <p class="document-summary" role="status">
-          {{ libraryDocuments.length }} 份资料 · {{ activeCount }} 份可检索<span v-if="indexingCount"> · {{ indexingCount }} 份待更新</span>
+          {{ libraryDocuments.length }} 份资料 · {{ activeCount }} 份可检索<span v-if="indexingCount"> · {{ indexingCount }} 份构建中</span>
         </p>
 
         <div v-if="documentsLoading && !documents.length" class="empty-panel" role="status">正在加载资料…</div>
@@ -607,12 +660,12 @@ onBeforeUnmount(() => {
           <Collection class="empty-icon" aria-hidden="true" />
           <strong>{{ search ? '未找到匹配文件' : '这个资料库暂无文件' }}</strong>
           <p v-if="!search">建议收录：{{ selectedCategory?.examples.join('、') }}。</p>
-          <p v-if="!search && canWrite">上传资料后，系统会自动建立索引。</p>
+          <p v-if="!search && canWrite">上传资料后，系统会自动按所选策略建立索引。</p>
         </div>
 
         <div v-else class="document-list">
           <div class="document-row column-head" aria-hidden="true">
-            <span>文件</span><span>索引与版本</span><span>更新时间</span><span>操作</span>
+            <span>文件</span><span>生效版本</span><span>向量索引</span><span>知识图谱</span><span>更新时间</span><span>操作</span>
           </div>
           <ul aria-label="资料文件">
             <li v-for="item in visibleDocuments" :key="item.id" class="document-row">
@@ -620,14 +673,25 @@ onBeforeUnmount(() => {
                 <Document aria-hidden="true" />
                 <div>
                   <strong :title="item.fileName">{{ item.fileName }}</strong>
-                  <small>{{ extension(item.fileName).toUpperCase() }}</small>
+                  <small>{{ extension(item.fileName).toUpperCase() }} · {{ item.buildStrategy === 'rag' ? '普通 RAG' : 'RAG+GraphRAG' }}</small>
                 </div>
               </div>
               <div class="document-index">
-                <span class="index-status" :data-status="item.status">{{ statusLabels[item.status] ?? item.status }}</span>
-                <small v-if="item.activeVersion">生效 v{{ item.activeVersion }}<template v-if="item.activeVersion !== item.latestVersion"> · 提交 v{{ item.latestVersion }}</template></small>
-                <small v-else>提交 v{{ item.latestVersion }}</small>
+                <small v-if="item.activeVersion && item.activeVersion === item.latestVersion">生效 v{{ item.activeVersion }}</small>
+                <small v-else-if="item.activeVersion">最新提交 v{{ item.latestVersion }} / 向量生效 v{{ item.activeVersion }}</small>
+                <small v-else>最新提交 v{{ item.latestVersion }}</small>
+              </div>
+              <div class="document-index">
+                <button type="button" class="index-status status-clickable" :data-status="item.status" @click="openStatusDrawer(item)">
+                  {{ statusLabels[item.status] ?? item.status }}
+                </button>
                 <small v-if="item.error" class="error-text">{{ item.error }}</small>
+              </div>
+              <div class="document-index">
+                <button type="button" class="index-status status-clickable" :data-status="item.graphStatus || 'pending'" @click="openStatusDrawer(item)">
+                  {{ graphStatusLabels[item.graphStatus] ?? item.graphStatus ?? '排队中' }}
+                </button>
+                <small v-if="item.graphError" class="error-text">{{ item.graphError }}</small>
               </div>
               <time :datetime="item.updatedAt">{{ formattedDate(item.updatedAt) }}</time>
               <div class="document-actions">
@@ -635,8 +699,9 @@ onBeforeUnmount(() => {
                   class="text-button" type="button" :aria-label="'下载 ' + item.fileName"
                   :disabled="Boolean(downloading)" @click="downloadDocument(item.id, item.fileName)"
                 ><Download aria-hidden="true" />下载</button>
-                <button v-if="canWrite" class="text-button" type="button" :aria-label="'更新 ' + item.fileName" :disabled="working" @click="chooseFile(item)">更新</button>
-                <button v-if="canWrite && item.status === 'failed'" class="text-button" type="button" :aria-label="'重试索引 ' + item.fileName" :disabled="working" @click="retryIndex(item)">重试索引</button>
+                <button v-if="canWrite" class="text-button" type="button" :aria-label="'更新 ' + item.fileName" :disabled="working" @click="openUploadDialog(item)">更新</button>
+                <button v-if="canWrite && item.status === 'failed'" class="text-button" type="button" :aria-label="'重试向量 ' + item.fileName" :disabled="working" @click="retryIndex(item)">重试向量</button>
+                <button v-if="canWrite && item.graphStatus === 'failed'" class="text-button" type="button" :aria-label="'重试图谱 ' + item.fileName" :disabled="working" @click="retryGraphIndex(item)">重试图谱</button>
                 <button v-if="canWrite" class="text-button destructive" type="button" :aria-label="'删除 ' + item.fileName" :disabled="working" @click="removeDocument(item)">
                   <Delete aria-hidden="true" />删除
                 </button>
@@ -778,6 +843,103 @@ onBeforeUnmount(() => {
         </aside>
       </div>
     </template>
+
+    <!-- Task A1: 上传/更新弹窗，选择支持的问答方式（构建策略） -->
+    <el-dialog
+      v-model="uploadDialogVisible"
+      :title="uploadTargetDoc ? `更新资料：${uploadTargetDoc.fileName}` : `上传资料至${labels[activeLibrary]}`"
+      width="480px"
+      destroy-on-close
+    >
+      <div style="margin-bottom: 18px;">
+        <label style="display: block; font-weight: 600; margin-bottom: 8px;">选择文件（PDF、DOCX、TXT、Markdown）</label>
+        <input ref="fileInput" type="file" accept=".pdf,.docx,.txt,.md" @change="handleFileSelect" />
+        <p v-if="selectedFile" style="margin: 6px 0 0; font-size: 12px; color: #315e48;">
+          已选择：{{ selectedFile.name }}（{{ (selectedFile.size / 1024).toFixed(1) }} KB）
+        </p>
+      </div>
+
+      <div>
+        <label style="display: block; font-weight: 600; margin-bottom: 6px;">支持的问答方式（索引构建策略）</label>
+        <div class="strategy-group">
+          <label class="strategy-card" :class="{ active: selectedStrategy === 'rag_graph' }">
+            <input v-model="selectedStrategy" type="radio" value="rag_graph" style="margin-top: 3px;" />
+            <div>
+              <strong>RAG＋GraphRAG</strong>
+              <small>同时构建向量索引与知识图谱，支持文档问答、多跳关系路径查询与图谱可视化。</small>
+            </div>
+          </label>
+          <label class="strategy-card" :class="{ active: selectedStrategy === 'rag' }">
+            <input v-model="selectedStrategy" type="radio" value="rag" style="margin-top: 3px;" />
+            <div>
+              <strong>普通 RAG</strong>
+              <small>仅构建向量索引，构建速度更快，不支持知识图谱关系抽取与 GraphRAG 问答。</small>
+            </div>
+          </label>
+        </div>
+      </div>
+
+      <template #footer>
+        <el-button @click="uploadDialogVisible = false">取消</el-button>
+        <el-button type="primary" :loading="working" :disabled="!selectedFile" @click="submitUpload">
+          {{ uploadTargetDoc ? '提交新版本' : '开始上传与构建' }}
+        </el-button>
+      </template>
+    </el-dialog>
+
+    <!-- Task A3 & A4: 索引与图谱任务详情抽屉 -->
+    <el-drawer
+      v-model="detailDrawerVisible"
+      title="索引与图谱任务详情"
+      size="400px"
+    >
+      <template v-if="detailDoc">
+        <div class="drawer-section">
+          <h4>基本信息与版本状态</h4>
+          <div class="drawer-kv"><span>文件名</span><strong>{{ detailDoc.fileName }}</strong></div>
+          <div class="drawer-kv"><span>所属资料库</span><span>{{ labels[detailDoc.library] }}</span></div>
+          <div class="drawer-kv"><span>构建策略</span><span>{{ strategyLabels[detailDoc.buildStrategy] || detailDoc.buildStrategy }}</span></div>
+          <div class="drawer-kv"><span>最新提交版本</span><span>v{{ detailDoc.latestVersion }}</span></div>
+          <div class="drawer-kv"><span>向量生效版本</span><span>{{ detailDoc.activeVersion ? `v${detailDoc.activeVersion}` : '尚未生效' }}</span></div>
+          <div class="drawer-kv"><span>最后更新时间</span><span>{{ formattedDate(detailDoc.updatedAt) }}</span></div>
+        </div>
+
+        <div class="drawer-section">
+          <h4>向量索引任务（RAG）</h4>
+          <div class="drawer-kv">
+            <span>当前阶段</span>
+            <span class="index-status" :data-status="detailDoc.status">{{ statusLabels[detailDoc.status] ?? detailDoc.status }}</span>
+          </div>
+          <div v-if="detailDoc.error" class="drawer-kv" style="flex-direction: column; gap: 4px;">
+            <span>失败原因</span>
+            <span class="error-text">{{ detailDoc.error }}</span>
+          </div>
+          <div v-if="canWrite && detailDoc.status === 'failed'" style="margin-top: 10px;">
+            <el-button type="warning" size="small" :loading="working" @click="retryIndex(detailDoc)">重试向量构建</el-button>
+          </div>
+        </div>
+
+        <div class="drawer-section">
+          <h4>知识图谱任务（GraphRAG）</h4>
+          <div class="drawer-kv">
+            <span>当前阶段</span>
+            <span class="index-status" :data-status="detailDoc.graphStatus || 'pending'">
+              {{ graphStatusLabels[detailDoc.graphStatus] ?? detailDoc.graphStatus ?? '排队中' }}
+            </span>
+          </div>
+          <div v-if="detailDoc.graphError" class="drawer-kv" style="flex-direction: column; gap: 4px;">
+            <span>失败原因</span>
+            <span class="error-text">{{ detailDoc.graphError }}</span>
+          </div>
+          <div v-if="detailDoc.buildStrategy === 'rag'" style="font-size: 12px; color: var(--muted); margin-top: 6px;">
+            该资料上传时选择了“普通 RAG”，未启用图谱同步。如需启用，请点击“更新”并切换为 RAG＋GraphRAG。
+          </div>
+          <div v-if="canWrite && detailDoc.graphStatus === 'failed'" style="margin-top: 10px;">
+            <el-button type="primary" size="small" :loading="working" @click="retryGraphIndex(detailDoc)">重试图谱构建</el-button>
+          </div>
+        </div>
+      </template>
+    </el-drawer>
   </section>
 </template>
 
