@@ -52,14 +52,20 @@ export const knowledgeApi = {
     if (roleCode) query.set('roleCode', roleCode)
     return request('/documents?' + query, { signal })
   },
-  upload(file, library, roleCode) {
+  upload(file, library, roleCode, buildStrategy = 'rag_graph') {
     const body = fileForm(file)
     body.append('library', library)
+    body.append('buildStrategy', buildStrategy || 'rag_graph')
     if (library === 'role' && roleCode) body.append('roleCode', roleCode)
     return request('/documents', { method: 'POST', body })
   },
-  replace: (id, file) => request(documentPath(id), { method: 'PUT', body: fileForm(file) }),
+  replace(id, file, buildStrategy = 'rag_graph') {
+    const body = fileForm(file)
+    body.append('buildStrategy', buildStrategy || 'rag_graph')
+    return request(documentPath(id), { method: 'PUT', body })
+  },
   retry: (id) => request(documentPath(id) + '/retry', { method: 'POST' }),
+  retryGraph: (id) => request(documentPath(id) + '/retry-graph', { method: 'POST' }),
   remove: (id) => request(documentPath(id), { method: 'DELETE' }),
   download(id, version) {
     const query = version ? '?version=' + encodeURIComponent(version) : ''

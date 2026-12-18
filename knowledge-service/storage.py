@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS documents (
     owner TEXT NOT NULL,
     library TEXT NOT NULL CHECK (library IN ('personal', 'system')),
     role_code TEXT NOT NULL DEFAULT '',
+    build_strategy TEXT NOT NULL DEFAULT 'rag_graph',
     latest_version INTEGER NOT NULL,
     active_version INTEGER
 );
@@ -24,7 +25,9 @@ CREATE TABLE IF NOT EXISTS versions (
     media_type TEXT NOT NULL,
     original BLOB NOT NULL,
     status TEXT NOT NULL CHECK (status IN ('pending', 'indexing', 'ready', 'failed')),
+    graph_status TEXT NOT NULL DEFAULT 'pending',
     error TEXT,
+    graph_error TEXT,
     updated_at TEXT NOT NULL,
     attempts INTEGER NOT NULL DEFAULT 0,
     retry_at REAL NOT NULL DEFAULT 0,
@@ -47,8 +50,8 @@ CREATE INDEX IF NOT EXISTS index_queue ON versions(status, retry_at, updated_at)
 """
 
 DOC_VIEW = """
-SELECT d.id, d.owner, d.library, d.role_code, d.latest_version, d.active_version,
-       v.file_name, v.status, v.updated_at, v.error, length(v.original) AS size
+SELECT d.id, d.owner, d.library, d.role_code, d.build_strategy, d.latest_version, d.active_version,
+       v.file_name, v.status, v.graph_status, v.updated_at, v.error, v.graph_error, length(v.original) AS size
 FROM documents d JOIN versions v ON v.document_id = d.id AND v.version = d.latest_version
 """
 
@@ -124,16 +127,24 @@ def now():
 
 
 def public_document(row):
+    keys = row.keys()
+    build_strategy = row["build_strategy"] if "build_strategy" in keys else "rag_graph"
+    graph_status = row["graph_status"] if "graph_status" in keys else ("disabled" if build_strategy == "rag" else "pending")
+    graph_error = row["graph_error"] if "graph_error" in keys else None
     return {
         "id": row["id"],
         "fileName": row["file_name"],
         "library": "role" if row["role_code"] else row["library"],
         "roleCode": row["role_code"] or None,
+        "buildStrategy": build_strategy,
         "status": row["status"],
+        "vectorStatus": row["status"],
+        "graphStatus": graph_status,
         "activeVersion": row["active_version"],
         "latestVersion": row["latest_version"],
         "updatedAt": row["updated_at"],
         "error": row["error"],
+        "graphError": graph_error,
         "size": row["size"],
     }
 
@@ -172,7 +183,16 @@ class KnowledgeStore:
             columns = {row["name"] for row in connection.execute("PRAGMA table_info(documents)")}
             if "role_code" not in columns:
                 connection.execute("ALTER TABLE documents ADD COLUMN role_code TEXT NOT NULL DEFAULT ''")
+            if "build_strategy" not in columns:
+                connection.execute("ALTER TABLE documents ADD COLUMN build_strategy TEXT NOT NULL DEFAULT 'rag_graph'")
             connection.execute("CREATE INDEX IF NOT EXISTS documents_role_scope ON documents(library, role_code)")
+
+            v_columns = {row["name"] for row in connection.execute("PRAGMA table_info(versions)")}
+            if "graph_status" not in v_columns:
+                connection.execute("ALTER TABLE versions ADD COLUMN graph_status TEXT NOT NULL DEFAULT 'pending'")
+            if "graph_error" not in v_columns:
+                connection.execute("ALTER TABLE versions ADD COLUMN graph_error TEXT")
+
         with self.connect(write=True) as connection:
             connection.execute("UPDATE versions SET status='pending', claim=NULL WHERE status='indexing'")
 
@@ -195,7 +215,10 @@ class KnowledgeStore:
             ).fetchall()
         return [public_document(row) for row in rows]
 
-    def submit(self, identity, document_id, library, file_name, media_type, contents, role_code=None):
+    def submit(self, identity, document_id, library, file_name, media_type, contents, role_code=None, build_strategy="rag_graph"):
+        if build_strategy not in ("rag", "rag_graph"):
+            build_strategy = "rag_graph"
+        initial_graph_status = "disabled" if build_strategy == "rag" else "pending"
         with self.connect(write=True) as connection:
             if document_id is None:
                 identity.check_write(library)
@@ -207,15 +230,15 @@ class KnowledgeStore:
                 document_id = uuid.uuid4().hex
                 version = 1
                 connection.execute(
-                    "INSERT INTO documents(id, owner, library, role_code, latest_version, active_version) VALUES (?, ?, ?, ?, ?, NULL)",
+                    "INSERT INTO documents(id, owner, library, role_code, build_strategy, latest_version, active_version) VALUES (?, ?, ?, ?, ?, ?, NULL)",
                     (document_id, identity.user if library == "personal" else "",
-                     "system" if library == "role" else library, role_code, version),
+                     "system" if library == "role" else library, role_code, build_strategy, version),
                 )
             else:
                 document = self.find_document(connection, document_id, identity, write=True)
                 version = document["latest_version"] + 1
                 connection.execute(
-                    "UPDATE documents SET latest_version=? WHERE id=?", (version, document_id)
+                    "UPDATE documents SET latest_version=?, build_strategy=? WHERE id=?", (version, build_strategy, document_id)
                 )
                 connection.execute(
                     """DELETE FROM versions WHERE document_id=?
@@ -223,9 +246,9 @@ class KnowledgeStore:
                     (document_id, document["active_version"]),
                 )
             connection.execute(
-                """INSERT INTO versions(document_id,version,file_name,media_type,original,status,updated_at)
-                   VALUES (?,?,?,?,?,'pending',?)""",
-                (document_id, version, file_name, media_type, contents, now()),
+                """INSERT INTO versions(document_id,version,file_name,media_type,original,status,graph_status,updated_at)
+                   VALUES (?,?,?,?,?,'pending',?,?)""",
+                (document_id, version, file_name, media_type, contents, initial_graph_status, now()),
             )
             return public_document(connection.execute(DOC_VIEW + " WHERE d.id=?", (document_id,)).fetchone())
 
@@ -260,6 +283,28 @@ class KnowledgeStore:
             if cursor.rowcount != 1:
                 raise KnowledgeError(409, "只有索引失败的资料可以重试。")
             return public_document(connection.execute(DOC_VIEW + " WHERE d.id=?", (document_id,)).fetchone())
+
+    def retry_graph(self, identity, document_id):
+        with self.connect(write=True) as connection:
+            document = self.find_document(connection, document_id, identity, write=True)
+            if document["build_strategy"] != "rag_graph":
+                raise KnowledgeError(400, "该资料未开启图谱索引策略。")
+            cursor = connection.execute(
+                """UPDATE versions SET graph_status='pending', graph_error=NULL, updated_at=?
+                   WHERE document_id=? AND version=? AND graph_status='failed'""",
+                (now(), document_id, document["latest_version"]),
+            )
+            if cursor.rowcount != 1:
+                raise KnowledgeError(409, "只有图谱构建失败的资料可以重试。")
+            return public_document(connection.execute(DOC_VIEW + " WHERE d.id=?", (document_id,)).fetchone())
+
+    def update_graph_status(self, document_id, version, graph_status, error=None):
+        with self.connect(write=True) as connection:
+            connection.execute(
+                """UPDATE versions SET graph_status=?, graph_error=?
+                   WHERE document_id=? AND version=?""",
+                (graph_status, error, document_id, version),
+            )
 
     def claim(self, current_time):
         with self.connect(write=True) as connection:
@@ -361,7 +406,7 @@ class KnowledgeStore:
             return [dict(row) for row in connection.execute(
                 f"""SELECT d.id, d.owner, d.library, d.role_code, d.active_version AS version, v.file_name
                     FROM documents d JOIN versions v ON v.document_id=d.id AND v.version=d.active_version
-                    WHERE {predicate} ORDER BY d.id""", params)]
+                    WHERE {predicate} AND d.build_strategy='rag_graph' ORDER BY d.id""", params)]
 
     def graph_chunks(self, document_id, version):
         with self.connect() as connection:

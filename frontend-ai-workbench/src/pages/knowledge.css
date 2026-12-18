@@ -277,7 +277,7 @@
 
 .document-row {
   display: grid;
-  grid-template-columns: minmax(135px, 1.35fr) minmax(120px, .9fr) minmax(108px, .74fr) minmax(150px, 1fr);
+  grid-template-columns: minmax(140px, 1.3fr) minmax(95px, 0.75fr) minmax(90px, 0.7fr) minmax(95px, 0.75fr) minmax(105px, 0.75fr) minmax(145px, 1fr);
   align-items: start;
   gap: 11px;
   padding: 13px 20px;
@@ -340,26 +340,106 @@
 .index-status,
 .answer-status {
   display: inline-flex;
+  align-items: center;
+  gap: 4px;
   padding: 3px 7px;
   border-radius: 5px;
   background: #e9f3ee;
   color: #315e48;
   font-size: 12px;
   font-weight: 650;
+  border: none;
+}
+
+.status-clickable {
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.status-clickable:hover {
+  opacity: 0.8;
 }
 
 .index-status[data-status=pending],
 .index-status[data-status=indexing],
+.index-status[data-status=syncing],
 .answer-status[data-status=needs_clarification],
 .answer-status[data-status=insufficient_evidence] {
   background: #fbf2d9;
   color: #6e561f;
 }
 
+.index-status[data-status=disabled] {
+  background: #f0f2f5;
+  color: #606266;
+}
+
 .index-status[data-status=failed],
 .answer-status[data-status=stale] {
   background: #fbece8;
   color: #8c3d31;
+}
+
+.strategy-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.strategy-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s;
+}
+
+.strategy-card.active {
+  border-color: var(--accent);
+  background: #f4f9f6;
+}
+
+.strategy-card strong {
+  display: block;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.strategy-card small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.drawer-section {
+  padding: 14px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.drawer-section:last-child {
+  border-bottom: none;
+}
+
+.drawer-section h4 {
+  margin: 0 0 10px;
+  font-size: 14px;
+  color: var(--ink);
+}
+
+.drawer-kv {
+  display: flex;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  font-size: 13px;
+}
+
+.drawer-kv span:first-child {
+  color: var(--muted);
 }
 
 .document-actions {

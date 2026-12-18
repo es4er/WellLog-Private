@@ -108,12 +108,14 @@ public class KnowledgeController {
     public ResponseEntity<byte[]> upload(@RequestAttribute("userId") Long userId,
             @RequestParam("file") MultipartFile file,
             @RequestParam(defaultValue = "personal") String library,
-            @RequestParam(required = false) String roleCode) {
+            @RequestParam(required = false) String roleCode,
+            @RequestParam(defaultValue = "rag_graph") String buildStrategy) {
         if ("all".equals(validateLibrary(library))) {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "请选择具体的上传资料库。");
         }
         MultipartBodyBuilder body = filePart(file);
         body.part("library", library);
+        body.part("buildStrategy", validateBuildStrategy(buildStrategy));
         if ("role".equals(library)) {
             body.part("roleCode", validateRoleCode(roleCode));
         }
@@ -122,9 +124,13 @@ public class KnowledgeController {
 
     @PutMapping(path = "/documents/{documentId}", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
     public ResponseEntity<byte[]> replace(@RequestAttribute("userId") Long userId,
-            @PathVariable String documentId, @RequestParam("file") MultipartFile file) {
+            @PathVariable String documentId,
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(defaultValue = "rag_graph") String buildStrategy) {
+        MultipartBodyBuilder body = filePart(file);
+        body.part("buildStrategy", validateBuildStrategy(buildStrategy));
         return forward(userId, HttpMethod.PUT, documentPath(documentId), MediaType.MULTIPART_FORM_DATA,
-                filePart(file).build(), false);
+                body.build(), false);
     }
 
     @GetMapping("/documents/{documentId}/download")
@@ -145,6 +151,11 @@ public class KnowledgeController {
     @PostMapping("/documents/{documentId}/retry")
     public ResponseEntity<byte[]> retry(@RequestAttribute("userId") Long userId, @PathVariable String documentId) {
         return forward(userId, HttpMethod.POST, documentPath(documentId) + "/retry", null, null, false);
+    }
+
+    @PostMapping("/documents/{documentId}/retry-graph")
+    public ResponseEntity<byte[]> retryGraph(@RequestAttribute("userId") Long userId, @PathVariable String documentId) {
+        return forward(userId, HttpMethod.POST, documentPath(documentId) + "/retry-graph", null, null, false);
     }
 
     @PostMapping(path = "/chat", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -238,6 +249,13 @@ public class KnowledgeController {
             throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "资料库范围无效。");
         }
         return name;
+    }
+
+    private String validateBuildStrategy(String strategy) {
+        if ("rag".equals(strategy) || "rag_graph".equals(strategy)) {
+            return strategy;
+        }
+        return "rag_graph";
     }
 
     private String validateRoleCode(String roleCode) {

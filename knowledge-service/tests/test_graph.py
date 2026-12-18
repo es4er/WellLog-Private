@@ -153,6 +153,34 @@ class GraphTest(unittest.TestCase):
             self.view(document_id=secret)
         self.assertEqual(denied.exception.status, 404)
 
+    def test_build_strategy_and_graph_status_and_retry(self):
+        # 1. Strategy = 'rag' (vector only): graphStatus is 'disabled' and skipped by graph_manifest
+        doc_rag = self.store.submit(self.inventory, None, "personal", "only-rag.md", "text/markdown", b"# RAG ONLY\nPART-001", build_strategy="rag")
+        self.assertEqual(doc_rag["buildStrategy"], "rag")
+        self.assertEqual(doc_rag["graphStatus"], "disabled")
+        job = self.store.claim(10**12)
+        self.store.publish(job, "m", [(loc, txt, b"\x00" * 8) for loc, txt in extract_chunks("only-rag.md", b"# RAG ONLY\nPART-001")])
+        self.assertEqual(self.store.graph_manifest(), [])
+
+        # 2. Strategy = 'rag_graph': graphStatus starts 'pending', syncs to 'ready'
+        doc_both = self.store.submit(self.inventory, None, "personal", "both.md", "text/markdown", b"# BOTH\nPART-002", build_strategy="rag_graph")
+        self.assertEqual(doc_both["buildStrategy"], "rag_graph")
+        self.assertEqual(doc_both["graphStatus"], "pending")
+        job2 = self.store.claim(10**12)
+        self.store.publish(job2, "m", [(loc, txt, b"\x00" * 8) for loc, txt in extract_chunks("both.md", b"# BOTH\nPART-002")])
+        self.graph.sync_once()
+        docs = {d["id"]: d for d in self.store.list(self.inventory, "personal")}
+        self.assertEqual(docs[doc_both["id"]]["graphStatus"], "ready")
+
+        # 3. Failed graph sync records error and retry_graph resets to pending
+        self.store.update_graph_status(doc_both["id"], 1, "failed", "Neo4j timeout")
+        docs = {d["id"]: d for d in self.store.list(self.inventory, "personal")}
+        self.assertEqual(docs[doc_both["id"]]["graphStatus"], "failed")
+        self.assertEqual(docs[doc_both["id"]]["graphError"], "Neo4j timeout")
+        retried = self.store.retry_graph(self.inventory, doc_both["id"])
+        self.assertEqual(retried["graphStatus"], "pending")
+        self.assertIsNone(retried["graphError"])
+
 
 if __name__ == "__main__":
     unittest.main()
