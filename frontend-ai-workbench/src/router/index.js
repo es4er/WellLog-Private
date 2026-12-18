@@ -11,11 +11,23 @@ const router = createRouter({
       meta: { guest: true }
     },
     {
+      path: '/register',
+      name: 'register',
+      component: () => import('../pages/RegisterPage.vue'),
+      meta: { guest: true }
+    },
+    {
       path: '/',
       component: () => import('../layouts/HomeLayout.vue'),
       meta: { requiresAuth: true },
       redirect: '/workbench',
       children: [
+        {
+          path: 'dify-workflows',
+          name: 'dify-workflows',
+          component: () => import('../pages/DifyWorkbenchPage.vue'),
+          meta: { title: 'Dify 工作流' }
+        },
         {
           path: 'account/face',
           name: 'account-face',
@@ -229,6 +241,11 @@ const router = createRouter({
           path: 'admin/login-audit',
           name: 'admin-login-audit',
           component: () => import('../pages/admin/LoginAuditPage.vue')
+        },
+        {
+          path: 'admin/face-monitor',
+          name: 'admin-face-monitor',
+          component: () => import('../pages/admin/FaceMonitorPage.vue')
         },
         {
           path: 'admin/api-monitor',

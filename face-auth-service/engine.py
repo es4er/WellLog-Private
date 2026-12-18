@@ -17,6 +17,8 @@ import numpy as np
 from qdrant_client import QdrantClient, models
 
 from download_models import MODELS, matches
+from errors import CaptureError
+from liveness import LivenessDetector
 
 MODEL_VERSION = "yunet-2023mar+sface-2021dec"
 VECTOR_SIZE = 128
@@ -25,10 +27,10 @@ MAX_BASE64_LENGTH = 4 * ((MAX_FRAME_BYTES + 2) // 3)
 MIN_FACE_EDGE = 80
 CENTER_YAW_LIMIT = 0.16
 COLLECTION = "welllog_face_sface_2021dec"
-
-
-class CaptureError(Exception):
-    """A capture problem that can be shown to the user."""
+LIVENESS_MODEL = "face_landmarker.task"
+MAX_FRAMES = 30
+BRIGHTNESS_MIN = 50.0   # 灰度均值低于此值判为过暗
+BLUR_MIN = 80.0         # 拉普拉斯方差低于此值判为模糊
 
 
 def decode_frame(encoded: str) -> np.ndarray:
@@ -76,9 +78,14 @@ class FaceEngine:
             if not matches(path, size, sha256):
                 raise RuntimeError(f"Model missing or invalid: {filename}. Run download_models.py.")
             paths.append(str(path))
-        self.detector = cv2.FaceDetectorYN.create(paths[0], "", (320, 320), 0.85, 0.3, 5000)
+        self.detector = cv2.FaceDetectorYN.create(paths[0], "", (320, 320), 0.9, 0.3, 5000)
         self.recognizer = cv2.FaceRecognizerSF.create(paths[1], "")
         self.threshold = threshold
+
+        liveness_path = model_dir / LIVENESS_MODEL
+        if not liveness_path.is_file():
+            raise RuntimeError(f"Model missing: {LIVENESS_MODEL}. Run download_models.py.")
+        self.liveness = LivenessDetector(str(liveness_path))
 
         # OpenCV changes detector input size per request. Qdrant local's SQLite
         # connection also needs serialized access across FastAPI worker threads.
@@ -96,6 +103,7 @@ class FaceEngine:
             raise
 
     def close(self) -> None:
+        self.liveness.close()
         self.database.close()
 
     def profile(self, user_id: int) -> dict:
@@ -150,13 +158,24 @@ class FaceEngine:
         return records[0]
 
     def _capture(self, frames: tuple[str]) -> np.ndarray:
-        if len(frames) != 1:
+        if not frames or len(frames) > MAX_FRAMES:
             raise CaptureError("FACE_INVALID_CAPTURE")
-        image = decode_frame(frames[0])
-        face = self._detect(image)
+        images = [decode_frame(frame) for frame in frames]
+        best = self.liveness.assess(images)
+        face = self._detect(best)
         if abs(yaw_from_landmarks(face)) > CENTER_YAW_LIMIT:
             raise CaptureError("FACE_CENTER_REQUIRED")
-        return self._embedding(image, face)
+        self._check_quality(best, face)
+        return self._embedding(best, face)
+
+    def _check_quality(self, image: np.ndarray, face: np.ndarray) -> None:
+        gray = cv2.cvtColor(image, cv2.COLOR_BGR2GRAY)
+        brightness = float(cv2.mean(gray)[0])
+        if brightness < BRIGHTNESS_MIN:
+            raise CaptureError("FACE_TOO_DARK")
+        blur = float(cv2.Laplacian(gray, cv2.CV_64F).var())
+        if blur < BLUR_MIN:
+            raise CaptureError("FACE_BLURRY")
 
     def _detect(self, image: np.ndarray) -> np.ndarray:
         height, width = image.shape[:2]
@@ -164,11 +183,11 @@ class FaceEngine:
         _, faces = self.detector.detect(image)
         if faces is None or len(faces) == 0:
             raise CaptureError("FACE_NOT_FOUND")
-        if len(faces) != 1:
-            raise CaptureError("FACE_MULTIPLE_FACES")
-        if min(faces[0][2:4]) < MIN_FACE_EDGE:
+        # 多张人脸时选面积最大的一张（忽略背景照片/海报等小脸误检）
+        face = max(faces, key=lambda f: f[2] * f[3])
+        if min(face[2:4]) < MIN_FACE_EDGE:
             raise CaptureError("FACE_TOO_SMALL")
-        return faces[0]
+        return face
 
     def _embedding(self, image: np.ndarray, face: np.ndarray) -> np.ndarray:
         aligned = self.recognizer.alignCrop(image, face)

@@ -3,8 +3,11 @@ import { ref, computed, reactive, onMounted, nextTick } from 'vue'
 import * as XLSX from 'xlsx'
 import { useInventory } from '../composables/useInventory'
 import { getAuthToken, apiGet } from '../api'
+import OperationConfirmDialog from '../components/OperationConfirmDialog.vue'
 
 const { doLogin, getAdjustmentList, createManualAdjustment, approveAdjustment, rejectAdjustment } = useInventory()
+
+const confirmDialogRef = ref(null)
 
 const searchQuery = ref('')
 const pageSize = ref(20)
@@ -288,8 +291,13 @@ async function confirmAdd() {
     locationCode: l.location_code || '',
     adjustmentQty: l.difference_qty || 0,
   }))
+
+  const summaryText = `创建库存调整单\n调整原因：${reason}\n明细 ${lines.length} 条`
+  const confirmed = await confirmDialogRef.value.open(summaryText)
+  if (!confirmed) return
+
   try {
-    const result = await createManualAdjustment(reason, lines, 1)
+    const result = await createManualAdjustment(reason, lines)
     if (result) {
       const mapped = {
         adjustment_no: 'ADJ-' + Date.now(),
@@ -1023,6 +1031,8 @@ function openRelatedInventory(row) {
     <transition name="toast">
       <div v-if="toastMessage" class="toast">{{ toastMessage }}</div>
     </transition>
+
+    <OperationConfirmDialog ref="confirmDialogRef" operation-type="ADJUSTMENT" title="库存调整二次核验" />
   </div>
 </template>
 

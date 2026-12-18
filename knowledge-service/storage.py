@@ -47,6 +47,12 @@ CREATE TABLE IF NOT EXISTS chunks (
 );
 CREATE INDEX IF NOT EXISTS documents_scope ON documents(library, owner);
 CREATE INDEX IF NOT EXISTS index_queue ON versions(status, retry_at, updated_at);
+CREATE TABLE IF NOT EXISTS graph_deletions (
+    document_id TEXT PRIMARY KEY,
+    created_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT
+);
 """
 
 DOC_VIEW = """
@@ -101,6 +107,11 @@ class Identity:
             return self.role_scope(role_code)
         if self.system_access == "none":
             return self.scope("personal")
+        # library=all 只用于“个人资料 + 公共资料 + 本人岗位资料”。
+        # 前端传入的 roleCode 若不属于当前身份，不能据此 403（个人资料仍应可读），
+        # 也不能放宽到其它岗位；这里忽略该 roleCode，回退到服务端真实角色。
+        if role_code and not self.is_admin and role_code not in self.roles:
+            role_code = None
         job_scope, job_params = self.role_scope(role_code)
         return (f"((d.library = 'system' AND d.role_code = '') OR ({job_scope}) "
                 "OR (d.library = 'personal' AND d.owner = ?))", (*job_params, self.user))
@@ -271,6 +282,31 @@ class KnowledgeStore:
         with self.connect(write=True) as connection:
             self.find_document(connection, document_id, identity, write=True)
             connection.execute("DELETE FROM documents WHERE id=?", (document_id,))
+            # 与资料删除同一事务记录图谱清理任务，进程重启后仍会重试。
+            connection.execute(
+                """INSERT INTO graph_deletions(document_id, created_at, attempts, last_error)
+                   VALUES (?, ?, 0, NULL)
+                   ON CONFLICT(document_id) DO UPDATE SET
+                     created_at=excluded.created_at, attempts=0, last_error=NULL""",
+                (document_id, now()),
+            )
+
+    def pending_graph_deletions(self, limit=100):
+        with self.connect() as connection:
+            return [row["document_id"] for row in connection.execute(
+                "SELECT document_id FROM graph_deletions ORDER BY created_at LIMIT ?", (limit,))]
+
+    def complete_graph_deletion(self, document_id):
+        with self.connect(write=True) as connection:
+            connection.execute("DELETE FROM graph_deletions WHERE document_id=?", (document_id,))
+
+    def fail_graph_deletion(self, document_id, message):
+        with self.connect(write=True) as connection:
+            connection.execute(
+                """UPDATE graph_deletions SET attempts=attempts+1, last_error=?
+                   WHERE document_id=?""",
+                (str(message)[:300], document_id),
+            )
 
     def retry(self, identity, document_id):
         with self.connect(write=True) as connection:
@@ -377,6 +413,21 @@ class KnowledgeStore:
                     WHERE {predicate} AND c.model=? LIMIT 1""",
                 (*params, model),
             ).fetchone() is not None
+
+    def chunks_mentioning(self, identity, library, model, role_code, text, limit=12):
+        """按业务编号补全授权 chunks，避免向量 top-k 漏掉目标记录的关键字段。"""
+        predicate, params = identity.scope(library, role_code)
+        with self.connect(vectors=True) as connection:
+            return connection.execute(
+                f"""SELECT c.document_id, c.version, c.position, c.location, c.content,
+                           c.model, v.file_name
+                    FROM chunks c
+                    JOIN documents d ON d.id=c.document_id AND d.active_version=c.version
+                    JOIN versions v ON v.document_id=c.document_id AND v.version=c.version
+                    WHERE {predicate} AND c.model=? AND c.content LIKE ?
+                    ORDER BY c.document_id, c.position LIMIT ?""",
+                (*params, model, f"%{text}%", limit),
+            ).fetchall()
 
     def candidates(self, identity, library, model, query_vector, role_code=None):
         predicate, params = identity.scope(library, role_code)

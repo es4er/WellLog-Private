@@ -52,6 +52,44 @@ public class UserController {
         }
     }
 
+    /** 锁屏解锁：验证当前登录账号的密码（仓库共享终端空闲锁屏后重新验证身份）。 */
+    @PostMapping("/verify-password")
+    public Result<Void> verifyPassword(@RequestAttribute("userId") Long userId,
+                                       @RequestBody PasswordRequest request) {
+        userService.confirmPassword(userId, request.password());
+        return Result.success();
+    }
+
+    /** 关键操作二次核验：执行库存调整、报废、权限修改等关键操作前，验证密码并记录审计。 */
+    @PostMapping("/confirm-operation")
+    public Result<Void> confirmOperation(@RequestAttribute("userId") Long userId,
+                                         @RequestBody ConfirmRequest request,
+                                         HttpServletRequest httpRequest) {
+        userService.confirmPassword(userId, request.password());
+        writeConfirmAudit(userId, request.operationType(), request.summary(), httpRequest);
+        return Result.success();
+    }
+
+    private void writeConfirmAudit(Long userId, String operationType, String summary, HttpServletRequest request) {
+        try {
+            SysUser operator = userService.getUserById(userId);
+            SysAuditLog log = new SysAuditLog();
+            log.setUserId(userId);
+            log.setUserCode(operator != null ? operator.getUserCode() : null);
+            log.setUserName(operator != null ? operator.getUserName() : null);
+            log.setOperationType("SECONDARY_CONFIRM");
+            log.setObjectType(operationType == null || operationType.isBlank() ? "OPERATION" : operationType);
+            log.setObjectId(userId);
+            log.setBeforeJson(AgentDataUtils.toJson(summary == null ? "" : summary));
+            log.setIpAddress(getClientIp(request));
+            log.setUserAgent(request.getHeader("User-Agent"));
+            log.setOperationResult("SUCCESS");
+            log.setOperatedAt(LocalDateTime.now());
+            userService.recordAuditLog(log);
+        } catch (Exception ignored) {
+        }
+    }
+
     private void writeLoginAudit(Long userId, String userCode, String userName,
                                   String result, String risk,
                                   String ip, String userAgent, String message) {
@@ -263,4 +301,7 @@ public class UserController {
             throw new BusinessException("Admin role required");
         }
     }
+
+    private record PasswordRequest(String password) {}
+    private record ConfirmRequest(String password, String operationType, String summary) {}
 }

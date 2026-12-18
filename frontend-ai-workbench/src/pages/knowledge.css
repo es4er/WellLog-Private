@@ -102,6 +102,30 @@
   background: #4f8d68;
 }
 
+.retrieval-mode-selector {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  font-size: 12px;
+  margin-left: 0;
+  margin-top: 9px;
+}
+
+.retrieval-mode-selector button {
+  flex: 0 0 auto;
+  padding: 4px 8px;
+  background: var(--soft);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.retrieval-mode-selector button.selected {
+  background: var(--accent);
+  color: #fff;
+}
+
 .knowledge-navigation {
   display: flex;
   gap: 6px;
@@ -440,6 +464,60 @@
 
 .drawer-kv span:first-child {
   color: var(--muted);
+/* B3 HybridRAG：检索状态与证据类型标识 */
+.retrieval-status {
+  display: inline-flex;
+  padding: 3px 7px;
+  border-radius: 5px;
+  background: #eef1f6;
+  color: #42546e;
+  font-size: 12px;
+  font-weight: 650;
+}
+.retrieval-status[data-retrieval=partial] {
+  background: #fbf2d9;
+  color: #6e561f;
+}
+.retrieval-status[data-retrieval=unavailable] {
+  background: #fbece8;
+  color: #8c3d31;
+}
+.partial-notice {
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  border-left: 3px solid #c8a13c;
+  background: #fbf6e8;
+  color: #6e561f;
+  font-size: 12px;
+}
+.evidence-notice {
+  margin: 4px 0 6px;
+  padding: 6px 10px;
+  border-left: 3px solid #7a9a86;
+  background: #f1f7f3;
+  color: var(--muted);
+  font-size: 12px;
+}
+.source-type {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: #e9f3ee;
+  color: #315e48;
+  font-size: 11px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+.source-type[data-source-type=graph] {
+  background: #eef1f6;
+  color: #42546e;
+}
+.graph-relation {
+  margin: 2px 0 4px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.graph-relation b {
+  color: #315e48;
 }
 
 .document-actions {
@@ -555,6 +633,46 @@
   margin-top: 7px;
 }
 
+.answer-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px 14px;
+  margin-top: 7px;
+}
+
+.answer-actions .citation-link,
+.answer-actions .graph-path-button {
+  margin-top: 0;
+}
+
+.retrieval-mode-tag {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 5px;
+  background: #eef1f6;
+  color: #42546e;
+  font-size: 12px;
+  font-weight: 650;
+  white-space: nowrap;
+}
+
+.retrieval-mode-tag[data-mode=vector] {
+  background: #eef1f6;
+  color: #42546e;
+}
+
+.retrieval-mode-tag[data-mode=graph] {
+  background: #eaf3ee;
+  color: #315e48;
+}
+
+.retrieval-mode-tag[data-mode=hybrid] {
+  background: #f2eef7;
+  color: #5b4a72;
+}
+
 .inline-citation {
   padding: 0 2px;
   border: 0;
@@ -569,6 +687,35 @@
 .source-card:focus {
   outline: 2px solid #4d8a64;
   outline-offset: 2px;
+}
+
+.graph-path-button {
+  color: #315e48;
+}
+
+.citation-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  margin-top: 6px;
+}
+
+.citation-actions .citation-link,
+.citation-actions .graph-path-button {
+  margin-top: 0;
+}
+
+.graph-context-chip {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 8px;
+  padding: 6px 10px;
+  border-radius: 6px;
+  background: #edf5ef;
+  color: #315e48;
+  font-size: 12px;
 }
 
 .query-pending {

@@ -24,9 +24,10 @@ public class AuditController {
             @RequestParam(defaultValue = "10") int size,
             @RequestParam(required = false) String result,
             @RequestParam(required = false) String risk,
+            @RequestParam(required = false) String method,
             HttpServletRequest request) {
         requireAdmin(request);
-        return Result.success(auditService.listLoginAudit(page, size, result, risk));
+        return Result.success(auditService.listLoginAudit(page, size, result, risk, method));
     }
 
     @GetMapping("/permission/list")
@@ -38,6 +39,17 @@ public class AuditController {
             HttpServletRequest request) {
         requireAdmin(request);
         return Result.success(auditService.listPermissionAudit(page, size, operationType, result));
+    }
+
+    @GetMapping("/face/list")
+    public Result<PageResult<SysAuditLog>> listFaceAudit(
+            @RequestParam(defaultValue = "1") int page,
+            @RequestParam(defaultValue = "10") int size,
+            @RequestParam(required = false) String operationType,
+            @RequestParam(required = false) String result,
+            HttpServletRequest request) {
+        requireAdmin(request);
+        return Result.success(auditService.listFaceAudit(page, size, operationType, result));
     }
 
     private void requireAdmin(HttpServletRequest request) {

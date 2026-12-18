@@ -1,0 +1,20 @@
+{
+  "workspace": "es4er's Workspace",
+  "site": "https://cloud.dify.ai/apps",
+  "date": "2026-11-29",
+  "published": false,
+  "executed": false,
+  "runtime_verification": "Not performed: user requested drafts only.",
+  "orchestration": "Explicit rule routing and six inline expert branches; autonomous Agent workflow-tool invocation is not configured.",
+  "data_source": "Authorized evidence JSON supplied by the WellLog backend in a future integration; no live API connection or credentials configured.",
+  "cloud_limit": {"used": 5, "maximum": 5, "message": "已达到此计划上构建应用的限制"},
+  "applications": [
+    {"file": "00-workbench-supervisor.yml", "name": "WellLog 工作台总协调", "status": "saved_unpublished", "url": "https://cloud.dify.ai/app/ec255399-cc8d-495e-95d1-376bf28b298f/workflow", "nodes": 46, "includes_all_six_experts": true},
+    {"file": "01-plan-expert.yml", "name": "WellLog 订单计划专家", "status": "saved_unpublished", "url": "https://cloud.dify.ai/app/25ed4ea3-d632-41f4-b7b8-bf80dca87d6a/workflow", "nodes": 9},
+    {"file": "02-inbound-expert.yml", "name": "WellLog 收货入库专家", "status": "saved_unpublished", "url": "https://cloud.dify.ai/app/bbdacddb-8acd-45af-b8f7-19b5802eb077/workflow", "nodes": 9},
+    {"file": "03-quality-expert.yml", "name": "WellLog 质量检测专家", "status": "saved_unpublished", "url": "https://cloud.dify.ai/app/155587b3-ab21-40b4-8876-64dd0f33274f/workflow", "nodes": 9},
+    {"file": "04-inventory-expert.yml", "name": "WellLog 库存预警专家", "status": "saved_unpublished", "url": "https://cloud.dify.ai/app/6b84e8b2-440e-4770-a4c7-cc0c4b18ffb2/workflow", "nodes": 9},
+    {"file": "05-outbound-expert.yml", "name": "WellLog 领料出库专家", "status": "local_draft_only_cloud_app_limit", "included_in_supervisor": true, "nodes": 9},
+    {"file": "06-task-expert.yml", "name": "WellLog 任务追踪专家", "status": "local_draft_only_cloud_app_limit", "included_in_supervisor": true, "nodes": 9}
+  ]
+}

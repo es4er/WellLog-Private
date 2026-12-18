@@ -7,6 +7,7 @@ import { knowledgeApi } from '../api/knowledge'
 import KnowledgeGraph from '../components/KnowledgeGraph.vue'
 import { useSession } from '../composables/useSession'
 import { knowledgeRoles, knowledgeLibraryLabels as labels } from '../data/knowledgeLibraries'
+import { citedPaths } from '../utils/graphEvidence'
 
 const formats = ['pdf', 'docx', 'txt', 'md']
 const route = useRoute()
@@ -33,10 +34,21 @@ const answerLabels = {
   needs_clarification: '需要补充问题',
   stale: '来源已更新'
 }
+const retrievalModeLabels = {
+  vector: 'VectorRAG · 向量检索',
+  graph: 'GraphRAG · 图谱检索',
+  hybrid: 'HybridRAG · 混合检索'
+}
 const settings = ref(null)
 const settingsLoading = ref(true)
 const settingsError = ref('')
 const documents = ref([])
+const retrievalMode = ref('vector')
+const modeOptions = [
+  { value: 'vector', label: '向量 RAG' },
+  { value: 'graph', label: 'GraphRAG' },
+  { value: 'hybrid', label: 'HybridRAG' },
+]
 const documentsLoading = ref(false)
 const documentsError = ref('')
 const requestedView = String(route.query.view || '')
@@ -55,6 +67,9 @@ const sourcePanel = ref(null)
 const transcript = ref(null)
 const threads = ref({ personal: [], system: [] })
 const selectedAnswer = ref(null)
+const graphHighlight = ref(null)
+const graphEvidencePaths = ref([])
+const graphContext = ref(null)
 
 // Upload & strategy dialog state (Task A1)
 const uploadDialogVisible = ref(false)
@@ -77,6 +92,13 @@ let messageSequence = 0
 let disposed = false
 
 const systemAccess = computed(() => settings.value?.systemAccess ?? 'none')
+
+// 监听 activeView 变化，切换模式时清除 graphHighlight
+watch(activeView, (newView) => {
+  if (newView !== 'graph') {
+    graphHighlight.value = null
+  }
+})
 const availableRoles = computed(() => settings.value?.availableRoleCodes ?? [])
 const roleLabel = computed(() => knowledgeRoles[activeJobRole.value]?.label || '未分配岗位')
 const libraries = computed(() => systemAccess.value === 'none' ? ['personal'] : ['system', ...(availableRoles.value.length ? ['role'] : []), 'personal'])
@@ -105,6 +127,8 @@ const displayedCitations = computed(() => {
   const chosen = visibleMessages.value.find((message) => message.id === selectedAnswer.value)
   return chosen?.citations ?? [...visibleMessages.value].reverse().find((message) => message.citations?.length)?.citations ?? []
 })
+const displayedAnswer = computed(() => visibleMessages.value.find((message) => message.id === selectedAnswer.value)
+  ?? [...visibleMessages.value].reverse().find((message) => message.citations?.length) ?? null)
 
 const dateTime = new Intl.DateTimeFormat('zh-CN', { dateStyle: 'medium', timeStyle: 'short' })
 
@@ -125,17 +149,37 @@ function modeLabel(mode) {
   return mode === 'dify' ? 'Dify 工作流' : 'WellLog RAG'
 }
 
+function answerModeKey(message) {
+  return message?.retrievalMode || message?.requestedMode || ''
+}
+
+function answerModeLabel(message) {
+  return retrievalModeLabels[answerModeKey(message)] || ''
+}
+
+function retrievalStatusLabel(status) {
+  return { complete: '双路检索完成', partial: '部分检索可用', unavailable: '检索不可用' }[status] ?? ''
+}
+
+function routeStatusLabel(status) {
+  return { success: '有证据', no_evidence: '无相关证据', unavailable: '不可用' }[status] ?? status
+}
+
 function invalidateCitations() {
   const activeVersions = new Map(documents.value.map((item) => [item.id, item.activeVersion]))
+  let stale = false
   for (const [key, messages] of Object.entries(threads.value)) {
     if (key.includes(':') && !key.endsWith(`:${activeJobRole.value}`)) continue
     for (const message of messages) {
       if (!message.citations?.some((citation) => activeVersions.get(citation.documentId) !== citation.version)) continue
       message.content = '引用资料已更新或移除，请重新提问。'
       message.citations = []
+      message.graphRefs = null
       message.status = 'stale'
+      stale = true
     }
   }
+  if (stale) clearEvidenceMode()
 }
 
 function scheduleRefresh() {
@@ -194,7 +238,14 @@ async function loadSettings() {
   }
 }
 
-function openView(view) {
+function clearEvidenceMode() {
+  graphHighlight.value = null
+  graphEvidencePaths.value = []
+}
+
+function openView(view, preserveEvidence = false) {
+  // 直接进入知识图谱时清除对话遗留的证据路径状态，恢复普通完整图谱。
+  if (view === 'graph' && !preserveEvidence) clearEvidenceMode()
   activeView.value = view
   clearTimeout(pollTimer)
   if (settings.value && !documentRequest) refreshDocuments({ quiet: true })
@@ -349,15 +400,61 @@ function focusSources(message, citationId) {
   })
 }
 
+function graphPathFor(message) {
+  if (!message?.graphRefs?.paths?.length) return null
+  const ids = new Set((message.citations || []).flatMap(citation => citation.pathIds || []))
+  return message.graphRefs.paths.find(path => ids.has(path.pathId)) || null
+}
+
+function hasGraphPath(message) {
+  return Boolean(graphPathFor(message))
+}
+
+function viewGraphPath(message) {
+  const path = graphPathFor(message)
+  if (!path) return
+  selectedAnswer.value = message.id
+  graphEvidencePaths.value = citedPaths(message)
+  graphHighlight.value = { ...path, library: message.library, roleCode: message.roleCode || undefined }
+  openView('graph', true)
+  nextTick(() => document.querySelector('.graph-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' }))
+}
+
+function exitEvidenceMode() {
+  clearEvidenceMode()
+}
+
+function askAboutNode(node) {
+  if (!node?.id) return
+  if (libraries.value.includes(node.library)) chatScope.value = node.library
+  else if (node.library === 'all' && systemAccess.value !== 'none') chatScope.value = 'all'
+  graphContext.value = {
+    nodeId: node.id,
+    label: node.label,
+    entityType: node.type,
+    entityName: node.label,
+    source: 'graph'
+  }
+  clearEvidenceMode()
+  chatError.value = ''
+  openView('chat')
+  nextTick(() => document.getElementById('knowledge-question')?.focus())
+}
+
 function newConversation() {
   if (askPending.value) return
   threads.value[threadKey()] = []
   selectedAnswer.value = null
+  clearEvidenceMode()
+  graphContext.value = null
   chatError.value = ''
 }
 
 function changeScope() {
   selectedAnswer.value = null
+  // 节点来自原资料范围；切换检索范围后不能沿用旧的节点引用。
+  graphContext.value = null
+  clearEvidenceMode()
   chatError.value = ''
 }
 
@@ -371,6 +468,10 @@ async function ask() {
   const text = question.value.trim()
   if (!text || askPending.value || !settings.value) return
   const scope = chatScope.value
+  const mode = retrievalMode.value
+  const role = activeJobRole.value || undefined
+  const context = graphContext.value
+  graphHighlight.value = null
   const key = threadKey(scope)
   if (!threads.value[key]) threads.value[key] = []
   const messages = threads.value[key]
@@ -389,7 +490,16 @@ async function ask() {
   messages.push({ id: ++messageSequence, role: 'user', content: text })
   scrollToLatest()
   try {
-    const result = await knowledgeApi.ask({ library: scope, roleCode: activeJobRole.value || undefined, question: text, history }, request.signal)
+    const result = await knowledgeApi.ask({
+      library: scope, roleCode: role, question: text, history, retrievalMode: mode,
+      graphContext: context ? {
+        nodeId: context.nodeId,
+        label: context.label,
+        entityType: context.entityType,
+        entityName: context.entityName,
+        source: context.source
+      } : undefined
+    }, request.signal)
     if (request.signal.aborted) return
     const answer = {
       id: ++messageSequence,
@@ -398,10 +508,19 @@ async function ask() {
       citations: result.citations,
       status: result.status,
       mode: result.mode,
+      retrievalMode: result.retrievalMode || mode,
+      requestedMode: mode,
+      retrievalStatus: result.retrievalStatus,
+      retrievalDetails: result.retrievalDetails,
+      graphRefs: result.graphRefs,
+      library: scope,
+      roleCode: role,
+      message: result.message,
       elapsedSeconds: ((performance.now() - startedAt) / 1000).toFixed(1)
     }
     messages.push(answer)
     selectedAnswer.value = answer.id
+    graphContext.value = null
     await refreshDocuments({ quiet: true })
   } catch (error) {
     if (request.signal.aborted) return
@@ -420,6 +539,8 @@ async function ask() {
 
 watch(activeJobRole, () => {
   selectedAnswer.value = null
+  graphHighlight.value = null
+  graphContext.value = null
   if (!settingsLoading.value && settings.value) {
     documents.value = []
     refreshDocuments()
@@ -432,6 +553,8 @@ watch(preferredRole, () => {
   question.value = ''
   documents.value = []
   selectedAnswer.value = null
+  graphHighlight.value = null
+  graphContext.value = null
   loadSettings()
 })
 onMounted(loadSettings)
@@ -589,13 +712,32 @@ onBeforeUnmount(() => {
       </div>
 
       <KnowledgeGraph v-else-if="activeView === 'graph'" :role-code="activeJobRole" :role-label="roleLabel"
-        :libraries="libraries" :downloading="Boolean(downloading)"
-        @download="source => downloadDocument(source.documentId, source.fileName, source.version)" />
+        :libraries="libraries" :downloading="Boolean(downloading)" :highlight-path="graphHighlight"
+        :evidence-paths="graphEvidencePaths"
+        @download="source => downloadDocument(source.documentId, source.fileName, source.version)"
+        @ask-about-node="askAboutNode" @exit-evidence="exitEvidenceMode" />
       <div v-else class="question-workspace">
         <div class="knowledge-panel conversation">
           <div class="panel-heading">
             <div>
               <h2>知识问答</h2>
+              <span v-if="settings" class="retrieval-mode-selector">
+                <button
+                  :class="{ 'selected': retrievalMode === 'vector' }"
+                  @click="retrievalMode = 'vector'"
+                  title="向量 RAG"
+                >向量</button>
+                <button
+                  :class="{ 'selected': retrievalMode === 'graph' }"
+                  @click="retrievalMode = 'graph'"
+                  title="GraphRAG"
+                >图谱</button>
+                <button
+                  :class="{ 'selected': retrievalMode === 'hybrid' }"
+                  @click="retrievalMode = 'hybrid'"
+                  title="HybridRAG"
+                >混合</button>
+              </span>
               <label class="scope-select">
                 <span>检索范围</span>
                 <select v-model="chatScope" :disabled="askPending" @change="changeScope">
@@ -621,9 +763,15 @@ onBeforeUnmount(() => {
             <article v-for="message in visibleMessages" :key="message.id" class="chat-message" :data-role="message.role">
               <div class="message-meta">
                 <strong>{{ message.role === 'user' ? '你' : modeLabel(message.mode) }}</strong>
+                <span v-if="message.role === 'assistant' && answerModeLabel(message)" class="retrieval-mode-tag" :data-mode="answerModeKey(message)">{{ answerModeLabel(message) }}</span>
                 <span v-if="message.status" class="answer-status" :data-status="message.status">{{ answerLabels[message.status] ?? message.status }}</span>
+                <span v-if="message.retrievalStatus" class="retrieval-status" :data-retrieval="message.retrievalStatus">{{ retrievalStatusLabel(message.retrievalStatus) }}</span>
                 <span v-if="message.elapsedSeconds" class="answer-duration">用时 {{ message.elapsedSeconds }} 秒</span>
               </div>
+              <p v-if="message.retrievalStatus === 'partial' && message.retrievalDetails" class="partial-notice" role="status">
+                部分检索可用：向量 {{ routeStatusLabel(message.retrievalDetails.vector?.status) }}，图谱 {{ routeStatusLabel(message.retrievalDetails.graph?.status) }}。
+              </p>
+              <p v-if="message.retrievalStatus && message.message" class="evidence-notice" role="status">{{ message.message }}</p>
               <p v-if="!message.citations?.length">{{ message.content }}</p>
               <p v-else><template v-for="(part, index) in citedParts(message)" :key="index"><button
                 v-if="part.citationId" type="button" class="inline-citation"
@@ -632,9 +780,14 @@ onBeforeUnmount(() => {
               <p v-if="message.status === 'insufficient_evidence' && chatScope === 'personal' && systemAccess !== 'none'">
                 当前只检索个人资料。查询公共或当前岗位资料时，可切换相应检索范围或选择「全部授权资料」。
               </p>
-              <button v-if="message.citations?.length" type="button" class="text-button citation-link" @click="focusSources(message)">
-                <Document aria-hidden="true" />查看 {{ message.citations.length }} 条引用
-              </button>
+              <div v-if="message.citations?.length || hasGraphPath(message)" class="answer-actions">
+                <button v-if="message.citations?.length" type="button" class="text-button citation-link" @click="focusSources(message)">
+                  <Document aria-hidden="true" />查看 {{ message.citations.length }} 条引用
+                </button>
+                <button v-if="hasGraphPath(message)" type="button" class="text-button graph-path-button" @click="viewGraphPath(message)">
+                  查看关系路径
+                </button>
+              </div>
             </article>
             <p v-if="askPending" class="query-pending" role="status">
               <span>正在检索授权资料并整理回答…</span>
@@ -644,6 +797,10 @@ onBeforeUnmount(() => {
 
           <form class="question-form" @submit.prevent="ask">
             <p v-if="chatError" class="error-text" role="alert">{{ chatError }}</p>
+            <div v-if="graphContext" class="graph-context-chip">
+              围绕对象：{{ graphContext.label }}
+              <button type="button" class="text-button" @click="graphContext = null">取消</button>
+            </div>
             <label class="sr-only" for="knowledge-question">你的问题</label>
             <textarea id="knowledge-question" v-model="question" :maxlength="maxQuestionLength" rows="3" placeholder="输入你想从资料中查询的问题" />
             <div class="composer-actions">
@@ -665,14 +822,22 @@ onBeforeUnmount(() => {
             <li v-for="citation in displayedCitations" :key="citation.id" :data-source-id="citation.id" class="source-card" tabindex="-1">
               <div class="source-title">
                 <span class="source-id">{{ citation.id }}</span>
+                <span class="source-type" :data-source-type="citation.sourceType || 'vector'">{{ citation.sourceType === 'graph' ? '图谱关系依据' : '文档依据' }}</span>
                 <strong :title="citation.fileName">{{ citation.fileName }}</strong>
               </div>
+              <p v-if="citation.sourceType === 'graph' && citation.subjectName" class="graph-relation">
+                {{ citation.subjectName }} <b>{{ citation.predicate }}</b> {{ citation.objectName }}
+              </p>
               <small>v{{ citation.version }}<template v-if="citation.location"> · {{ citation.location }}</template></small>
               <blockquote>{{ citation.excerpt }}</blockquote>
-              <button
-                class="text-button citation-link" type="button" :aria-label="'下载引用原文 ' + citation.fileName"
-                :disabled="Boolean(downloading)" @click="downloadDocument(citation.documentId, citation.fileName, citation.version)"
-              ><Download aria-hidden="true" />下载原文</button>
+              <div class="citation-actions">
+                <button
+                  class="text-button citation-link" type="button" :aria-label="'下载引用原文 ' + citation.fileName"
+                  :disabled="Boolean(downloading)" @click="downloadDocument(citation.documentId, citation.fileName, citation.version)"
+                ><Download aria-hidden="true" />下载原文</button>
+                <button v-if="hasGraphPath(displayedAnswer) && citation.pathIds?.length" type="button"
+                  class="text-button graph-path-button" @click="viewGraphPath(displayedAnswer)">查看关系路径</button>
+              </div>
             </li>
           </ol>
         </aside>

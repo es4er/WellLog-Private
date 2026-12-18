@@ -14,8 +14,9 @@ public interface AuditService {
      * @param size     每页条数
      * @param result   筛选操作结果：SUCCESS / FAIL，传 null 或空串表示全部
      * @param risk     筛选风险等级：NORMAL / ABNORMAL，传 null 或空串表示全部
+     * @param method   筛选登录方式：LOGIN（密码）/ FACE_LOGIN（人脸），传 null 或空串表示全部
      */
-    PageResult<SysAuditLog> listLoginAudit(int page, int size, String result, String risk);
+    PageResult<SysAuditLog> listLoginAudit(int page, int size, String result, String risk, String method);
 
     /**
      * 分页查询权限审计记录（业务类型为 PERMISSION / ROLE / USER 的操作）
@@ -25,4 +26,13 @@ public interface AuditService {
      * @param result        筛选操作结果，传 null 或空串表示全部
      */
     PageResult<SysAuditLog> listPermissionAudit(int page, int size, String operationType, String result);
+
+    /**
+     * 分页查询人脸操作审计记录（objectType=FACE_PROFILE）。
+     * @param page          页码（从1开始）
+     * @param size          每页条数
+     * @param operationType 筛选操作类型：FACE_ENROLL（登记）/ FACE_DELETE（删除），传 null 或空串表示全部
+     * @param result        筛选操作结果：SUCCESS / FAIL，传 null 或空串表示全部
+     */
+    PageResult<SysAuditLog> listFaceAudit(int page, int size, String operationType, String result);
 }

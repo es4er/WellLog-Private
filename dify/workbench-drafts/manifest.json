@@ -1,0 +1,44 @@
+[
+  {
+    "file": "00-workbench-supervisor.yml",
+    "name": "WellLog 工作台总协调",
+    "nodes": 46,
+    "edges": 57
+  },
+  {
+    "file": "01-plan-expert.yml",
+    "name": "WellLog 订单计划专家",
+    "nodes": 9,
+    "edges": 9
+  },
+  {
+    "file": "02-inbound-expert.yml",
+    "name": "WellLog 收货入库专家",
+    "nodes": 9,
+    "edges": 9
+  },
+  {
+    "file": "03-quality-expert.yml",
+    "name": "WellLog 质量检测专家",
+    "nodes": 9,
+    "edges": 9
+  },
+  {
+    "file": "04-inventory-expert.yml",
+    "name": "WellLog 库存预警专家",
+    "nodes": 9,
+    "edges": 9
+  },
+  {
+    "file": "05-outbound-expert.yml",
+    "name": "WellLog 领料出库专家",
+    "nodes": 9,
+    "edges": 9
+  },
+  {
+    "file": "06-task-expert.yml",
+    "name": "WellLog 任务追踪专家",
+    "nodes": 9,
+    "edges": 9
+  }
+]

@@ -3,3 +3,7 @@
 
 # Keep the reference material bytes stable for manifest SHA-256 verification.
 knowledge-service/materials/** -text whitespace=-blank-at-eof,cr-at-eol
+
+# Workflow checksums and downloads must stay identical across Windows and Linux.
+dify/workbench-drafts/*.yml text eol=lf
+frontend-ai-workbench/public/dify-workflows/*.yml text eol=lf

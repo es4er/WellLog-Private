@@ -10,7 +10,8 @@ export const adminNavGroups = [
       { key: '用户管理', label: '用户管理', icon: 'user' },
       { key: '角色管理', label: '角色管理', icon: 'role' },
       { key: '权限审计', label: '权限审计', icon: 'audit' },
-      { key: '登录审计', label: '登录审计', icon: 'login' }
+      { key: '登录审计', label: '登录审计', icon: 'login' },
+      { key: '人脸看板', label: '人脸看板', icon: 'login' }
     ]
   },
   {
@@ -33,6 +34,7 @@ export const adminNavGroups = [
 ]
 
 export const adminTopItems = [
+  { key: 'Dify 工作流', label: 'Dify 工作流', icon: 'agent' },
   { key: '工作台', label: '工作台', icon: 'home' },
   { key: '智能体工会', label: '智能体工会', icon: 'guild' }
 ]

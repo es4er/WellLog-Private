@@ -32,4 +32,8 @@ public class SysUser {
     private List<Long> roleIds;
     @TableField(exist = false)
     private List<String> roleNames;
+    @TableField(exist = false)
+    private Boolean faceEnrolled;
+    @TableField(exist = false)
+    private LocalDateTime faceUpdatedAt;
 }

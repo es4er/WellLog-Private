@@ -48,7 +48,7 @@ class OperationsScreenSocketTest {
         claims.setExpiration(new Date(System.currentTimeMillis() + 60_000));
         when(jwt.parseToken("valid-token")).thenReturn(claims);
         when(sessions.fingerprint("valid-token")).thenReturn("fingerprint");
-        when(sessions.isAllowed("fingerprint", false)).thenReturn(true);
+        when(sessions.isAllowed(eq("fingerprint"), eq(false), eq(1L), any())).thenReturn(true);
         when(service.snapshot(null, "latest")).thenReturn(snapshot(null, "latest"));
         socket = new OperationsScreenSocket(service, access, jwt, sessions, json);
         socket.afterConnectionEstablished(session);
@@ -93,7 +93,7 @@ class OperationsScreenSocketTest {
     @Test
     void revokingASessionStopsFurtherSnapshots() throws Exception {
         authenticate();
-        when(sessions.isAllowed("fingerprint", false)).thenReturn(false);
+        when(sessions.isAllowed(eq("fingerprint"), eq(false), eq(1L), any())).thenReturn(false);
         socket.publishUpdates();
         assertEquals(401, messages.get(2).path("code").asInt());
         verify(service, times(1)).snapshot(null, "latest");

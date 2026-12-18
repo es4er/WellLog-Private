@@ -9,6 +9,7 @@ import main
 
 TEST_KEY = "test-only-service-key-for-unit-tests"
 PROFILE_PATH = "/internal/face/profiles/123"
+BURST = ("Zm9v", "YmFy", "Zm9v", "YmFy", "Zm9v", "YmFy")  # 6 valid frames
 
 
 class FaceApiTests(unittest.TestCase):
@@ -32,23 +33,22 @@ class FaceApiTests(unittest.TestCase):
 
     def test_forwards_verified_shape_and_selected_account(self):
         self.engine.verify.return_value = False
-        frames = ["Zm9v"]
         response = self.client.post(
             PROFILE_PATH + "/verify",
             headers=self.headers,
-            json={"frames": frames},
+            json={"frames": list(BURST)},
         )
         self.assertEqual(response.json(), {"matched": False})
-        self.engine.verify.assert_called_once_with(123, tuple(frames))
+        self.engine.verify.assert_called_once_with(123, BURST)
 
-    def test_enrollment_accepts_exactly_one_frame(self):
+    def test_enrollment_accepts_a_burst_of_frames(self):
         self.engine.enroll.return_value = {"enrolled": True, "updatedAt": "2026-11-22T00:00:00Z"}
-        response = self.client.put(PROFILE_PATH, headers=self.headers, json={"frames": ["Zm9v"]})
+        response = self.client.put(PROFILE_PATH, headers=self.headers, json={"frames": list(BURST)})
         self.assertEqual(response.status_code, 200)
         self.assertTrue(response.json()["enrolled"])
-        self.engine.enroll.assert_called_once_with(123, ("Zm9v",))
+        self.engine.enroll.assert_called_once_with(123, BURST)
 
-    def test_rejects_empty_multiple_and_legacy_direction_payloads(self):
+    def test_rejects_too_few_frames_and_legacy_payloads(self):
         for payload in ({"frames": []}, {"frames": ["Zm9v", "YmFy"]},
                         {"frames": ["Zm9v"], "direction": "LEFT"}, {"frames": [None]}):
             for method, path in ((self.client.put, PROFILE_PATH), (self.client.post, PROFILE_PATH + "/verify")):
