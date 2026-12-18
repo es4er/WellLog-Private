@@ -7,12 +7,6 @@ export const accounts = {
   worker: { password: 'worker123', roleId: 'worker', userId: 1 }
 }
 
-export const sharedDemoAccount = {
-  username: 'welllog-demo',
-  password: 'welllog-demo-only',
-  label: '演示仓管员'
-}
-
 export const demoAccounts = [
   ['admin', 'admin123', '系统管理员'],
   ['pmc', 'pmc123', 'PMC计划员'],

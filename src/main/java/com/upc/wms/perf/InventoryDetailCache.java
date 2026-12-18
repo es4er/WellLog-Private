@@ -53,9 +53,17 @@ public class InventoryDetailCache {
         try {
             String json = redisTemplate.opsForValue().get(CACHE_KEY);
             if (json == null || json.isBlank()) {
+                log.info("[缓存未命中] 库存明细 key={}，回源查询 MySQL", CACHE_KEY);
                 return null;
             }
-            return objectMapper.readValue(json, new TypeReference<List<InvInventoryDetailVO>>() { });
+            List<InvInventoryDetailVO> cached = objectMapper.readValue(json,
+                    new TypeReference<List<InvInventoryDetailVO>>() { });
+            if (cached == null) {
+                log.info("[缓存未命中] 库存明细 key={}，缓存为空，回源查询 MySQL", CACHE_KEY);
+                return null;
+            }
+            log.info("[缓存命中] 库存明细 key={}，记录数={}，直接返回 Redis 数据", CACHE_KEY, cached.size());
+            return cached;
         } catch (Exception e) {
             log.warn("库存明细缓存读取失败，降级回源数据库: {}", e.getMessage());
             return null;
@@ -69,6 +77,8 @@ public class InventoryDetailCache {
         try {
             String json = objectMapper.writeValueAsString(list == null ? Collections.emptyList() : list);
             redisTemplate.opsForValue().set(CACHE_KEY, json, ttl);
+            log.info("[缓存回填] 库存明细 key={}，记录数={}，有效期={}秒",
+                    CACHE_KEY, list == null ? 0 : list.size(), ttl.toSeconds());
         } catch (Exception e) {
             log.warn("库存明细缓存写入失败: {}", e.getMessage());
         }
@@ -79,7 +89,8 @@ public class InventoryDetailCache {
      */
     public void evict() {
         try {
-            redisTemplate.delete(CACHE_KEY);
+            Boolean deleted = redisTemplate.delete(CACHE_KEY);
+            log.info("[缓存失效] 库存发生变更，key={}，删除缓存={}", CACHE_KEY, Boolean.TRUE.equals(deleted));
         } catch (Exception e) {
             log.warn("库存明细缓存失效失败: {}", e.getMessage());
         }

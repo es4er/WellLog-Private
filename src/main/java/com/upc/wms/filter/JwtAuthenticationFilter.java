@@ -75,7 +75,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String token = jwtUtil.extractTokenFromHeader(request.getHeader(JwtConstants.JWT_HEADER));
         if (!StringUtils.hasText(token)) {
-            writeError(response, ResultData.fail(ResultCode.TOKEN_ERROR));
+            writeError(request, response, ResultData.fail(ResultCode.TOKEN_ERROR));
             return;
         }
 
@@ -85,11 +85,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             claims = jwtUtil.parseToken(token);
             userId = claims.get("userId", Long.class);
             if (userId == null || claims.getExpiration() == null) {
-                writeError(response, ResultData.fail(ResultCode.TOKEN_ERROR));
+                writeError(request, response, ResultData.fail(ResultCode.TOKEN_ERROR));
                 return;
             }
         } catch (Exception e) {
-            writeError(response, ResultData.fail(ResultCode.TOKEN_ERROR));
+            writeError(request, response, ResultData.fail(ResultCode.TOKEN_ERROR));
             return;
         }
 
@@ -97,11 +97,11 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         try {
             java.time.Instant issuedAt = claims.getIssuedAt() == null ? null : claims.getIssuedAt().toInstant();
             if (!sessions.isAllowed(fingerprint, JwtUtil.isFaceSession(claims), userId, issuedAt)) {
-                writeError(response, ResultData.fail(ResultCode.TOKEN_ERROR));
+                writeError(request, response, ResultData.fail(ResultCode.TOKEN_ERROR));
                 return;
             }
         } catch (BusinessException e) {
-            writeError(response, ResultData.fail(e.getCode(), e.getMessage()));
+            writeError(request, response, ResultData.fail(e.getCode(), e.getMessage()));
             return;
         }
 
@@ -111,7 +111,9 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         chain.doFilter(request, response);
     }
 
-    private void writeError(HttpServletResponse response, ResultData<Void> result) throws IOException {
+    private void writeError(HttpServletRequest request, HttpServletResponse response, ResultData<Void> result) throws IOException {
+        // Authentication failures bypass controllers and ResponseBodyAdvice.
+        request.setAttribute(OperationLoggingFilter.RESULT_CODE_ATTRIBUTE, result.getCode());
         response.setContentType("application/json");
         response.setCharacterEncoding("UTF-8");
         objectMapper.writeValue(response.getWriter(), result);
