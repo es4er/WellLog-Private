@@ -254,6 +254,36 @@ public class FaceAuthController {
         return Result.success();
     }
 
+    /** 关键操作二次核验（人脸方式）：发放一次性挑战，绑定当前登录会话。 */
+    @PostMapping(value = "/confirm/challenge", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Result<Challenge> confirmChallenge(@RequestAttribute("userId") Long userId,
+                                              @RequestAttribute(JwtAuthenticationFilter.SESSION_FINGERPRINT) String session,
+                                              HttpServletRequest request) {
+        requireEnabled();
+        state.limit("confirm:challenge:" + userId, 8);
+        requireActiveUser(userId);
+        return Result.success(state.create(confirmBinding(userId, session)));
+    }
+
+    /** 关键操作二次核验（人脸方式）：核验人脸并记录审计，作为密码确认的替代方式。 */
+    @PostMapping(value = "/confirm", consumes = MediaType.APPLICATION_JSON_VALUE)
+    public Result<Void> confirm(@RequestAttribute("userId") Long userId,
+                                @RequestAttribute(JwtAuthenticationFilter.SESSION_FINGERPRINT) String session,
+                                HttpServletRequest request) {
+        requireEnabled();
+        state.limit("confirm:verify:" + userId, 6);
+        SysUser user = requireActiveUser(userId);
+        ConfirmCapture capture = read(request, ConfirmCapture.class, MAX_CAPTURE_BYTES);
+        state.consume(capture.challengeId(), confirmBinding(userId, session));
+        validateFrames(capture.frames());
+        if (!consents.isEnabled(userId) || !engine.matches(user, capture.frames())) {
+            audit(request, user, userId, "FACE_CONFIRM", "OPERATION", "FAIL", "人脸二次核验未通过");
+            throw new BusinessException(400, "人脸核验未通过，请重试或改用密码确认");
+        }
+        confirmAudit(request, user, userId, capture.operationType(), capture.summary());
+        return Result.success();
+    }
+
     private void requireEnabled() {
         if (!settings.enabled()) {
             throw new BusinessException(403, "人脸登录未启用");
@@ -307,6 +337,10 @@ public class FaceAuthController {
 
     private String profileBinding(long userId, String session) {
         return "profile:" + userId + ":" + session;
+    }
+
+    private String confirmBinding(long userId, String session) {
+        return "confirm:" + userId + ":" + session;
     }
 
     private void validateFrames(List<String> frames) {
@@ -392,12 +426,34 @@ public class FaceAuthController {
         }
     }
 
+    private void confirmAudit(HttpServletRequest request, SysUser actor, Long target,
+                              String operationType, String summary) {
+        try {
+            SysAuditLog entry = new SysAuditLog();
+            entry.setUserId(actor == null ? null : actor.getUserId());
+            entry.setOperationType("SECONDARY_CONFIRM");
+            entry.setObjectType(operationType == null || operationType.isBlank() ? "OPERATION" : operationType);
+            entry.setObjectId(target == null ? 0L : target);
+            entry.setOperationResult("SUCCESS");
+            entry.setBeforeJson(AgentDataUtils.toJson(summary == null ? "" : summary));
+            entry.setAfterJson(AgentDataUtils.toJson("FACE"));
+            entry.setIpAddress(request.getRemoteAddr());
+            String userAgent = request.getHeader("User-Agent");
+            entry.setUserAgent(userAgent == null || userAgent.length() <= 255
+                    ? userAgent : userAgent.substring(0, 255));
+            users.recordAuditLog(entry);
+        } catch (RuntimeException e) {
+            log.warn("写入人脸二次核验审计失败，用户 ID {}", target);
+        }
+    }
+
     private record Account(String userCode) {}
     private record Password(String password) {}
     private record LoginCapture(String userCode, String challengeId, List<String> frames) {}
     private record Enrollment(String challengeId, List<String> frames, Boolean consent) {}
     private record Reason(String reason) {}
     private record Toggle(String password, Boolean enabled) {}
+    private record ConfirmCapture(String challengeId, List<String> frames, String operationType, String summary) {}
     public record ConsentInfo(String version, String purpose, String consentedAt, String revokedAt) {}
     public record ProfileStatus(boolean enrolled, String updatedAt, boolean enabled, ConsentInfo consent) {}
     public record FaceStatus(boolean enabled, boolean available, String checkedAt) {}
