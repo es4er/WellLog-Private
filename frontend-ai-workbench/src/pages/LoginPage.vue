@@ -3,7 +3,7 @@ import { onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import { apiPost, isFaceAuthEnabled } from '../api'
 import FaceCamera from '../components/FaceCamera.vue'
-import { demoAccounts, sharedDemoAccount } from '../data/accounts'
+import { demoAccounts } from '../data/accounts'
 import { useSession } from '../composables/useSession'
 import { usePmc } from '../composables/usePmc'
 
@@ -102,13 +102,6 @@ async function submitFaceLogin(capture) {
           <p class="login-register">还没有账号？<a href="/register" @click.prevent="router.push('/register')">注册账号</a></p>
 
           <div class="login-demo">
-            <span>共享开发环境演示账号（点击自动填充）</span>
-            <div class="demo-grid demo-grid--shared">
-              <button type="button" @click="fillDemo(sharedDemoAccount.username, sharedDemoAccount.password)">
-                <strong>{{ sharedDemoAccount.label }}</strong>
-                <small>{{ sharedDemoAccount.username }} / {{ sharedDemoAccount.password }}</small>
-              </button>
-            </div>
             <details class="demo-role-presets">
               <summary>其他岗位预设（需在数据库中配置）</summary>
               <div class="demo-grid">
@@ -172,12 +165,7 @@ async function submitFaceLogin(capture) {
   text-decoration: underline;
 }
 
-.demo-grid--shared {
-  grid-template-columns: 1fr;
-}
-
 .demo-role-presets {
-  margin-top: 14px;
   color: #52635a;
   font-size: 13px;
 }

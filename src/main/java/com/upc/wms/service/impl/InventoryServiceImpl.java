@@ -26,6 +26,7 @@ import com.upc.wms.service.InventoryService;
 import com.upc.wms.vo.InvFreezeRecordVO;
 import com.upc.wms.vo.InvInventoryDetailVO;
 import lombok.RequiredArgsConstructor;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
@@ -36,6 +37,7 @@ import java.util.List;
 
 @Service
 @RequiredArgsConstructor
+@Slf4j
 public class InventoryServiceImpl implements InventoryService {
 
     private final InvInventoryMapper invInventoryMapper;
@@ -59,7 +61,10 @@ public class InventoryServiceImpl implements InventoryService {
         if (cached != null) {
             return cached;
         }
+        long started = System.nanoTime();
         List<InvInventoryDetailVO> list = invInventoryMapper.selectListWithDetail();
+        log.info("[数据库查询完成] 库存明细，记录数={}，MySQL 耗时={}ms",
+                list.size(), (System.nanoTime() - started) / 1_000_000);
         inventoryDetailCache.put(list);
         return list;
     }

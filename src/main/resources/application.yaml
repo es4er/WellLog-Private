@@ -131,6 +131,14 @@ mybatis-plus:
       logic-not-delete-value: 0
 
 logging:
+  file:
+    name: ${WMS_LOG_FILE:target/local-run/backend-live.log}
+  charset:
+    console: UTF-8
+    file: UTF-8
+  pattern:
+    console: "%d{HH:mm:ss.SSS} %-5level [%thread] [请求:%X{requestId:-system}] %logger{36} - %msg%n"
+    file: "%d{yyyy-MM-dd HH:mm:ss.SSS} %-5level [%thread] [请求:%X{requestId:-system}] %logger{36} - %msg%n"
   level:
     com.upc.wms.mapper: warn
     org.apache.ibatis: warn

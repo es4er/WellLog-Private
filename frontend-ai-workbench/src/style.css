@@ -6085,25 +6085,8 @@ button {
 }
 
 .login-points li {
-  position: relative;
-  padding-left: 28px;
   color: #56655f;
   font-size: 15px;
-}
-
-.login-points li::before {
-  content: "?";
-  position: absolute;
-  left: 0;
-  top: -1px;
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  display: grid;
-  place-items: center;
-  background: #dfece5;
-  color: #587766;
-  font-size: 12px;
 }
 
 .login-panel {
