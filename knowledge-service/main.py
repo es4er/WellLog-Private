@@ -254,8 +254,15 @@ def create_app(settings: Settings | None = None, models=None, graph_repository=N
 
     @app.post("/documents/{document_id}/retry-graph", status_code=202)
     def retry_graph(document_id: str, identity: Identity = Depends(authorized_identity)):
+        if not graph.repository:
+            raise KnowledgeError(503, "知识图谱尚未启用。")
         document = store.retry_graph(identity, document_id)
-        graph.sync_once()
+        try:
+            graph.sync_once()
+        except KnowledgeError:
+            raise
+        except Exception as cause:
+            raise KnowledgeError(503, "知识图谱暂时无法同步，请稍后重试。") from cause
         return document
 
     @app.post("/chat")

@@ -31,6 +31,7 @@ from test_graph_b3 import (
 
 
 KEY = "test-private-knowledge-sidecar-key-123"
+BATCH_MATERIAL_FACT = "批次 B20260706009 对应物料 WATER-JOINT。"
 
 
 class AllCiteModels:
@@ -43,7 +44,9 @@ class AllCiteModels:
     def answer(self, question, evidence, user):
         self.answer_calls.append({"question": question, "evidence": evidence, "user": user})
         ids = [item["id"] for item in evidence]
-        return {"answer": "依据资料回答。" + " ".join(f"[{sid}]" for sid in ids),
+        # B5 exercises citation/path metadata, so the model double must also
+        # answer the explicit batch/material question supported by its fixtures.
+        return {"answer": BATCH_MATERIAL_FACT + " ".join(f"[{sid}]" for sid in ids),
                 "status": "answered", "citation_ids": ids}
 
     def embed(self, texts):
@@ -64,7 +67,8 @@ class B5GraphRefsTest(unittest.TestCase):
         self.repository = MemoryRepository()
         self.graph = KnowledgeGraph(self.store, self.repository)
         self.identity = Identity("inventory", "read", ("INVENTORY",))
-        self.models = FakeModels()
+        self.models = FakeModels(result={"answer": BATCH_MATERIAL_FACT + "[S1]",
+                                         "status": "answered", "citation_ids": ["S1"]})
 
     def publish_docx(self, owner, name, rows, model="test"):
         raw = make_docx(rows)
@@ -117,10 +121,29 @@ class B5GraphRefsTest(unittest.TestCase):
                                    contextualized_question="批次 B20260706009 对应什么物料")
         self.assertEqual(answer["status"], "answered")
         citation = answer["citations"][0]
-        self.assertGreaterEqual(len(citation["sources"]), 5)
+        all_sources = {source["id"]: source
+                       for path in result["paths"] for source in path["sources"]}
+        self.assertGreaterEqual(len(all_sources), 5)
+        evidence = next(item for item in self.models.answer_calls[0]["evidence"]
+                        if item["id"] == citation["id"])
+        # Citation display follows the sources actually supplied to the model;
+        # full authorized relationship provenance remains in graphRefs instead.
+        included_ids = {source_id for source_id, source in all_sources.items()
+                        if f" {source['fileName']} v{source['version']} " in evidence["text"]}
+        citation_ids = [source["id"] for source in citation["sources"]]
+        self.assertTrue(included_ids)
+        self.assertEqual(set(citation_ids), included_ids)
+        self.assertEqual(len(citation_ids), len(set(citation_ids)))
+        self.assertLessEqual(len(citation_ids), 4)
+        self.assertLess(len(citation_ids), len(all_sources))
         self.assertTrue(citation["pathIds"])
         self.assertTrue(answer["graphRefs"]["paths"])
-        self.assertGreaterEqual(len(answer["graphRefs"]["paths"][0]["sources"]), 5)
+        complete_sources = {}
+        for path in answer["graphRefs"]["paths"]:
+            source_ids = [source["id"] for source in path["sources"]]
+            self.assertEqual(len(source_ids), len(set(source_ids)))
+            complete_sources.update({source["id"]: source for source in path["sources"]})
+        self.assertEqual(complete_sources, all_sources)
 
     def test_stale_sources_not_returned_in_graph_refs(self):
         self.publish_docx(self.identity, "batch.docx", [
@@ -185,7 +208,7 @@ class B5HybridRefsTest(unittest.TestCase):
     def test_hybrid_refs_and_citation_fields(self):
         gr = graph_result([graph_rel()])
         models = AllCiteModels()
-        answer = self.call([sqlite_vector_row()], gr, models)
+        answer = self.call([sqlite_vector_row(content=BATCH_MATERIAL_FACT)], gr, models)
         self.assertEqual(answer["status"], "answered")
         self.assertEqual(answer["retrievalStatus"], "complete")
         self.assertTrue(answer["graphRefs"]["paths"])
@@ -201,7 +224,7 @@ class B5HybridRefsTest(unittest.TestCase):
         self.assertEqual(answer["retrievalDetails"]["vector"]["status"], "success")
 
     def test_hybrid_no_graph_evidence_has_empty_refs(self):
-        answer = self.call([sqlite_vector_row()], graph_result(), AllCiteModels())
+        answer = self.call([sqlite_vector_row(content=BATCH_MATERIAL_FACT)], graph_result(), AllCiteModels())
         self.assertEqual(answer["status"], "answered")
         self.assertEqual(answer["graphRefs"], {"paths": []})
 
